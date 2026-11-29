@@ -40,6 +40,11 @@ DOC_PAIRS = (
         "docs/nostr-nip01-evaluation.en.md",
         "docs/nostr-nip01-evaluation.md",
     ),
+    DocPair(
+        "docs/runbooks/cross-desktop-dispatch",
+        "docs/runbooks/cross-desktop-dispatch.en.md",
+        "docs/runbooks/cross-desktop-dispatch.md",
+    ),
 )
 
 

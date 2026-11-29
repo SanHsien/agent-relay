@@ -10,6 +10,7 @@ This repository also serves as the **master index** of the "Multi-Agent Dispatch
 
 - Protocol specification: [SPEC.en.md](SPEC.en.md) ([繁體中文](SPEC.md))
 - Operating guide for agents: [AGENTS.md](AGENTS.md)
+- Cross-Desktop dispatch and anti-ban runbook: [docs/runbooks/cross-desktop-dispatch.en.md](docs/runbooks/cross-desktop-dispatch.en.md)
 - Receiving mail in an existing Antigravity App conversation: [sidecar setup, signing, and acceptance](docs/antigravity-app-mailbox.en.md) (`agy` worker disabled by policy; dispatch to Desktop App via `python -m agent_relay send --to antigravity --kind task --subject <subject> --project <repo> --ref antigravity-session:new` instead)
 - Nostr NIP-01 bridging evaluation (field mapping, signature gap, conclusion): [docs/nostr-nip01-evaluation.en.md](docs/nostr-nip01-evaluation.en.md)
 
