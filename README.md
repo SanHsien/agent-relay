@@ -168,3 +168,7 @@ python -m unittest discover -s tests -v
 ## 授權
 
 MIT
+
+---
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/SanHsien)
