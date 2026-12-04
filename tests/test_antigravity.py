@@ -417,6 +417,78 @@ class AppDeliveryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.deliver()
 
+    def test_reap_skips_mail_already_moved_to_cur_before_ack(self):
+        spawned_uuid = '22222222-2222-4222-8222-222222222222'
+        self.run.return_value = mock.Mock(
+            returncode=0,
+            stdout=json.dumps({'response': {'newConversation': {'conversationId': spawned_uuid}}}),
+        )
+        mail = self.mail(refs=['antigravity-session:new'], project=str(self.repo))
+        self.assertEqual(self.deliver()['status'], 'notified')
+        store = Store(self.cfg['store'])
+        orig_find = Store.find
+        moved = False
+
+        def find_after_concurrent_read(self_store, agent_name, env_id):
+            nonlocal moved
+            if not moved and agent_name == 'antigravity' and env_id == mail['id']:
+                moved = True
+                store.read('antigravity', mail['id'])
+            return orig_find(self_store, agent_name, env_id)
+
+        with mock.patch('agent_relay.antigravity_archive.read_annotation',
+                        return_value={'archived': True, 'archived_at': 1700000000, 'title': 't'}), \
+                mock.patch.object(Store, 'find', find_after_concurrent_read):
+            result, lines = self.deliver_printing()
+        self.assertEqual(result, {'status': 'idle'})
+        self.assertEqual(lines, [])
+        self.assertEqual(store.find('antigravity', mail['id'])[0], 'cur')
+        self.assertEqual(store.list('commander', ('new',)), [])
+        receipt = json.loads((self.home / 'app-delivery' / f"{mail['id']}.json").read_text())
+        self.assertEqual(receipt['status'], 'notified')
+
+    def test_reap_ack_failure_does_not_send_duplicate_interrupted_reply(self):
+        old_time = '2026-12-01T00:00:00Z'
+        stalled = self.mail(created_at=old_time)
+        folder = self.home / 'app-delivery'
+        folder.mkdir()
+        (folder / f"{stalled['id']}.json").write_text(
+            json.dumps({'status': 'notified', 'notified_at': old_time, 'conversation_id': self.session}),
+            encoding='utf-8',
+        )
+        fresh = self.mail(subject='fresh after failed reap')
+        with mock.patch.object(Store, 'ack', side_effect=PermissionError('locked')):
+            result, lines = self.deliver_printing()
+        self.assertEqual(result['status'], 'notified')
+        self.assertEqual(result['id'], fresh['id'])
+        self.assertEqual(lines[0]['status'], 'reap_error')
+        self.assertEqual(Store(self.cfg['store']).list('commander', ('new',)), [])
+        self.assertEqual(Store(self.cfg['store']).find('antigravity', stalled['id'])[0], 'new')
+
+    def test_reap_sync_error_does_not_block_next_delivery_or_heartbeat(self):
+        old_time = '2026-12-01T00:00:00Z'
+        stalled = self.mail(created_at=old_time)
+        folder = self.home / 'app-delivery'
+        folder.mkdir()
+        (folder / f"{stalled['id']}.json").write_text(
+            json.dumps({'status': 'notified', 'notified_at': old_time, 'conversation_id': self.session}),
+            encoding='utf-8',
+        )
+        fresh = self.mail(subject='fresh while reap sync fails')
+        buf = io.StringIO()
+        with mock.patch.object(antigravity.gitsync, 'pull'), \
+                mock.patch.object(antigravity.gitsync, 'sync',
+                                  side_effect=[antigravity.gitsync.SyncError('offline'), None]), \
+                contextlib.redirect_stdout(buf):
+            result = antigravity.deliver_once(self.home, sync=True)
+        self.assertEqual(result['status'], 'notified')
+        self.assertEqual(result['id'], fresh['id'])
+        self.assertEqual(len(result['reaped']), 1)
+        self.assertNotIn('heartbeat_error', result)
+        events = [json.loads(line) for line in buf.getvalue().splitlines() if line.strip()]
+        self.assertTrue(any(e.get('status') == 'reap_sync_error' for e in events))
+        self.assertTrue(list((Path(self.cfg['store']) / 'hosts').glob('antigravity@*.json')))
+
     def test_new_conversation_ref_requires_task_and_listed_project(self):
         self.mail(refs=['antigravity-session:new'])
         self.mail(kind='reply', refs=['antigravity-session:new'], project=str(self.repo))

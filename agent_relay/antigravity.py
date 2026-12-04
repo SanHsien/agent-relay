@@ -23,7 +23,7 @@ from pathlib import Path
 from . import envelope, gitsync, procs, signing
 from . import status as relay_status
 from .context import redact
-from .store import Store
+from .store import Store, StoreError
 
 DEFAULT_PICKUP_TIMEOUT_MIN = 30
 
@@ -239,32 +239,41 @@ def _reap_unpicked(home: Path, cfg: dict, settings: dict, store: Store, state_di
             "原信仍留在 mailboxes/antigravity/new/（會話未執行 agent_relay read），"
             "已由 Antigravity sidecar 自動回收並結案原信，可改派或重寄。\n"
         )
-        reply = envelope.build(
-            sender=agent,
-            to=mail['from'],
-            subject=f"interrupted: {mail['subject']}"[:200],
-            body=redact(body),
-            kind='result',
-            priority='high',
-            reply_to=mail['id'],
-            thread=mail.get('thread') or mail['id'],
-            project=mail.get('project'),
-            result=result_meta,
-        )
-        if key:
-            try:
-                reply = signing.sign(reply, key)
-            except signing.SigningError:
-                pass  # a reaper reply must still go out; the sender sees it unsigned
-        store.deliver(reply)
-        store.ack(agent, mail['id'])
-        receipt.update(
-            status='interrupted',
-            reaped_at=_iso_now(now),
-            reaped_reason=reason,
-            reply_id=reply['id'],
-        )
-        _write(receipt_path, receipt)
+        try:
+            reply = envelope.build(
+                sender=agent,
+                to=mail['from'],
+                subject=f"interrupted: {mail['subject']}"[:200],
+                body=redact(body),
+                kind='result',
+                priority='high',
+                reply_to=mail['id'],
+                thread=mail.get('thread') or mail['id'],
+                project=mail.get('project'),
+                result=result_meta,
+            )
+            if key:
+                try:
+                    reply = signing.sign(reply, key)
+                except signing.SigningError:
+                    pass  # a reaper reply must still go out; the sender sees it unsigned
+            hit = store.find(agent, mail['id'])
+            if hit is None or hit[0] != 'new':
+                continue  # conversation already ran `read` (cur/) or `ack` (done/)
+            # Ack before delivering the reply so a transient lock/rename failure never emits duplicate replies.
+            store.ack(agent, mail['id'])
+            store.deliver(reply)
+            receipt.update(
+                status='interrupted',
+                reaped_at=_iso_now(now),
+                reaped_reason=reason,
+                reply_id=reply['id'],
+            )
+            _write(receipt_path, receipt)
+        except (OSError, StoreError, envelope.EnvelopeError) as exc:
+            print(json.dumps({'id': mail['id'], 'status': 'reap_error', 'error': type(exc).__name__},
+                             ensure_ascii=False), flush=True)
+            continue
         event = {
             'id': mail['id'],
             'status': 'interrupted',
@@ -275,7 +284,11 @@ def _reap_unpicked(home: Path, cfg: dict, settings: dict, store: Store, state_di
         print(json.dumps(event, ensure_ascii=False), flush=True)
         reaped.append(event)
     if reaped and sync:
-        gitsync.sync(Path(cfg['store']), f"relay: antigravity reaped {len(reaped)} unpicked")
+        try:
+            gitsync.sync(Path(cfg['store']), f"relay: antigravity reaped {len(reaped)} unpicked")
+        except gitsync.SyncError as exc:
+            print(json.dumps({'status': 'reap_sync_error', 'error': type(exc).__name__},
+                             ensure_ascii=False), flush=True)
     return reaped
 
 
@@ -367,6 +380,8 @@ def _deliver(home: Path, *, sync: bool) -> dict:
             result.update(status='uncertain', error=type(exc).__name__)
         result['notified_at'] = _iso_now()
         _write(receipt, result)
+        if reaped:
+            result['reaped'] = reaped
         return result
     return {'status': 'idle', 'reaped': reaped} if reaped else {'status': 'idle'}
 
