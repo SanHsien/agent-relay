@@ -333,6 +333,89 @@ class AppDeliveryTests(unittest.TestCase):
         self.assertEqual(argv[3], f"--title=[Relay] {mail['id'][-6:]} untrusted & title")
         self.assertEqual(len([a for a in argv if mail['subject'] in a]), 1)  # only inside --title=
         self.assertNotIn(mail['body'], ' '.join(argv))  # the body never reaches argv
+        self.assertEqual(self.run.call_args.kwargs.get('cwd'), str(self.repo.resolve()))
+        receipt = json.loads((self.home / 'app-delivery' / f"{mail['id']}.json").read_text())
+        self.assertIn('notified_at', receipt)
+
+    def test_reap_archived_new_conversation_replies_interrupted_acks_and_revokes_followup(self):
+        spawned_uuid = '22222222-2222-4222-8222-222222222222'
+        self.run.return_value = mock.Mock(
+            returncode=0,
+            stdout=json.dumps({'response': {'newConversation': {'conversationId': spawned_uuid}}}),
+        )
+        mail = self.mail(refs=['antigravity-session:new'], project=str(self.repo))
+        self.assertEqual(self.deliver()['status'], 'notified')
+        with mock.patch('agent_relay.antigravity_archive.read_annotation',
+                        return_value={'archived': True, 'archived_at': 1700000000, 'title': 't'}):
+            result, lines = self.deliver_printing()
+        self.assertEqual(result['status'], 'idle')
+        self.assertEqual(len(result['reaped']), 1)
+        self.assertEqual((lines[0]['id'], lines[0]['status']), (mail['id'], 'interrupted'))
+        self.assertEqual(Store(self.cfg['store']).find('antigravity', mail['id'])[0], 'done')
+        replies = Store(self.cfg['store']).list('commander', ('new',))
+        self.assertEqual(len(replies), 1)
+        reply = replies[0][1]
+        self.assertEqual((reply['kind'], reply['reply_to'], reply['result']['status']),
+                         ('result', mail['id'], 'interrupted'))
+        self.assertEqual(reply['result']['conversation_id'], spawned_uuid)
+        receipt = json.loads((self.home / 'app-delivery' / f"{mail['id']}.json").read_text())
+        self.assertEqual(receipt['status'], 'interrupted')
+        self.assertEqual(receipt['reply_id'], reply['id'])
+        # Follow-up to the reaped conversation must be skipped (authorization revoked).
+        self.mail(kind='reply', refs=[f'antigravity-session:{spawned_uuid}'])
+        self.run.reset_mock()
+        self.assertEqual(self.deliver()['status'], 'idle')
+        self.run.assert_not_called()
+
+    def test_reap_unpicked_timeout_and_zero_disables_timeout(self):
+        from datetime import datetime as real_datetime, timedelta, timezone as tz
+        mail = self.mail(refs=[], project=str(self.repo), created_at='2026-12-04T08:00:00Z')
+        t0 = real_datetime(2026, 12, 4, 8, 0, tzinfo=tz.utc)
+        class ClockStart(real_datetime):
+            @classmethod
+            def now(cls, tzinfo=None):
+                return t0
+        class ClockLater(real_datetime):
+            @classmethod
+            def now(cls, tzinfo=None):
+                return t0 + timedelta(minutes=35)
+        with mock.patch.object(antigravity, 'datetime', ClockStart):
+            self.assertEqual(self.deliver()['status'], 'notified')
+        # pickup_timeout_minutes=0 disables timeout reaping (still keeps mail in new/).
+        self.cfg['antigravity']['pickup_timeout_minutes'] = 0
+        self.save()
+        with mock.patch.object(antigravity, 'datetime', ClockLater):
+            self.assertEqual(self.deliver(), {'status': 'idle'})
+        self.assertEqual(Store(self.cfg['store']).find('antigravity', mail['id'])[0], 'new')
+        # Re-enabling timeout reaps the stalled mail and sends interrupted result.
+        self.cfg['antigravity']['pickup_timeout_minutes'] = 30
+        self.save()
+        with mock.patch.object(antigravity, 'datetime', ClockLater):
+            result, lines = self.deliver_printing()
+        self.assertEqual(len(result['reaped']), 1)
+        self.assertEqual(lines[0]['status'], 'interrupted')
+        self.assertIn('not read within 30 minutes', lines[0]['reason'])
+        self.assertEqual(Store(self.cfg['store']).find('antigravity', mail['id'])[0], 'done')
+
+    def test_attempting_and_uncertain_receipts_are_not_auto_reaped(self):
+        old_time = '2026-12-01T00:00:00Z'
+        m1 = self.mail(created_at=old_time)
+        m2 = self.mail(created_at=old_time)
+        folder = self.home / 'app-delivery'
+        folder.mkdir()
+        (folder / f"{m1['id']}.json").write_text(json.dumps({'status': 'attempting', 'notified_at': old_time}))
+        (folder / f"{m2['id']}.json").write_text(json.dumps({'status': 'uncertain', 'notified_at': old_time}))
+        self.assertEqual(self.deliver(), {'status': 'idle'})
+        self.assertEqual(Store(self.cfg['store']).find('antigravity', m1['id'])[0], 'new')
+        self.assertEqual(Store(self.cfg['store']).find('antigravity', m2['id'])[0], 'new')
+
+    def test_invalid_pickup_timeout_raises_value_error(self):
+        for bad in (-1, True, '30'):
+            with self.subTest(bad=bad):
+                self.cfg['antigravity']['pickup_timeout_minutes'] = bad
+                self.save()
+                with self.assertRaises(ValueError):
+                    self.deliver()
 
     def test_new_conversation_ref_requires_task_and_listed_project(self):
         self.mail(refs=['antigravity-session:new'])

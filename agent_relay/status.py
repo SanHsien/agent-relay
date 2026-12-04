@@ -23,6 +23,7 @@ SCHEMA = "agent-relay/heartbeat@1"
 DEFAULT_HEARTBEAT_MIN = 30
 DEFAULT_STALE_MIN = 90
 DEFAULT_UNDELIVERED_MIN = 30  # six sidecar polls at the default 300 s interval
+DEFAULT_UNPICKED_MIN = 30  # notified mail still in new/ past this is likely stalled on sandbox/approval
 
 
 def _host() -> str:
@@ -133,8 +134,50 @@ def undelivered(cfg: dict, minutes: float, now: float) -> tuple[list[dict] | Non
     return out, None
 
 
+def unpicked(cfg: dict, minutes: float, now: float) -> tuple[list[dict] | None, str | None]:
+    """Mail still in antigravity/new that already has a notified/attempting/uncertain receipt
+    yet was never moved to cur/ by `read`: either its spawned conversation is already archived,
+    or `minutes` (>0) elapsed since notified_at (or created_at for legacy receipts)."""
+    from . import antigravity_archive  # local: avoids circular import with antigravity.py
+    from .antigravity import _canonical_uuid
+    from .antigravity_send import receiver_home
+    box = Path(cfg["store"]) / "mailboxes" / "antigravity" / "new"
+    mails = sorted(f for f in box.glob("*.json") if not f.name.startswith(".")) if box.is_dir() else []
+    if not mails:
+        return [], None
+    home = receiver_home(cfg)
+    if not (home / "config.json").is_file():
+        return None, f"{home / 'config.json'} is not readable here"
+    receipts = home / "app-delivery"
+    out = []
+    for path in mails:
+        mail = _receipt(path) or {}
+        mail_id = mail.get("id") or path.stem
+        got = _receipt(receipts / f"{mail_id}.json")
+        if not got or got.get("status") not in ("notified", "attempting", "uncertain"):
+            continue  # undelivered() handles missing/failed/refused/skipped
+        conv_id = _canonical_uuid(got.get("conversation_id"))
+        since = _parse(got.get("notified_at") or "") or _parse(mail.get("created_at", ""))
+        age = None if since is None else (now - since) / 60
+        if got.get("mode") == "new-conversation" and conv_id:
+            if antigravity_archive.read_annotation(conv_id).get("archived") is True:
+                out.append({"mailbox": "antigravity", "id": mail_id, "subject": mail.get("subject"),
+                            "conversation_id": conv_id,
+                            "age_minutes": None if age is None else round(age, 1),
+                            "reason": f"conversation {conv_id} archived without reading mail"})
+                continue
+        if minutes > 0 and age is not None and age >= minutes:
+            target = conv_id or got.get("conversation_id") or "bound"
+            out.append({"mailbox": "antigravity", "id": mail_id, "subject": mail.get("subject"),
+                        "conversation_id": conv_id,
+                        "age_minutes": round(age, 1),
+                        "reason": f"receipt {got.get('status')} ({target}), still in new/ after {round(age, 1)} min"})
+    return out, None
+
+
 def overview(cfg: dict, stale_minutes: float = DEFAULT_STALE_MIN, now: float | None = None,
-             undelivered_minutes: float = DEFAULT_UNDELIVERED_MIN) -> dict:
+             undelivered_minutes: float = DEFAULT_UNDELIVERED_MIN,
+             unpicked_minutes: float = DEFAULT_UNPICKED_MIN) -> dict:
     now = now or time.time()
     store = Path(cfg["store"])
     boxes = {}
@@ -158,9 +201,11 @@ def overview(cfg: dict, stale_minutes: float = DEFAULT_STALE_MIN, now: float | N
                       "running": data.get("running") or [], "queued": data.get("queued") or []})
     leases = local_leases(now)
     stuck, unchecked = undelivered(cfg, undelivered_minutes, now)
+    stalled, stalled_unchecked = unpicked(cfg, unpicked_minutes, now)
     return {"mailboxes": boxes, "hosts": hosts, "local_runs": leases,
             "overdue": [lease["id"] for lease in leases if lease["overdue"]], "stale_minutes": stale_minutes,
-            "undelivered": stuck, "undelivered_unchecked": unchecked, "undelivered_minutes": undelivered_minutes}
+            "undelivered": stuck, "undelivered_unchecked": unchecked, "undelivered_minutes": undelivered_minutes,
+            "unpicked": stalled, "unpicked_unchecked": stalled_unchecked, "unpicked_minutes": unpicked_minutes}
 
 
 def render(data: dict) -> str:
@@ -179,6 +224,12 @@ def render(data: dict) -> str:
     else:
         lines += [f"  ⚠ {item['id']}（{item['age_minutes']} 分鐘）{item['subject'] or ''}：{item['reason']}"
                   for item in data["undelivered"]] or ["  （沒有）"]
+    lines.append(f"Antigravity 已通知未接單（在 new/ 超過 {data['unpicked_minutes']:g} 分鐘或對話已封存）:")
+    if data["unpicked"] is None:
+        lines.append(f"  ⚠ 未檢查：{data['unpicked_unchecked']}")
+    else:
+        lines += [f"  ⚠ {item['id']}（{item['age_minutes']} 分鐘）{item['subject'] or ''}：{item['reason']}"
+                  for item in data["unpicked"]] or ["  （沒有）"]
     lines.append("本機派工:")
     lines += [f"  {lease['id']}: {lease['phase']}{'（已逾期）' if lease['overdue'] else ''}"
               f"{'' if lease['alive'] else '（行程已不在）'}" for lease in data["local_runs"]] or ["  （沒有）"]

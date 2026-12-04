@@ -121,12 +121,15 @@ sidecar 改用 `agentapi send-message <UUID>` 投遞，條件是：
 
 本機 `~/.agent-relay-antigravity/app-delivery/<信件 ID>.json` 保存通知收據：
 
-- `notified`：通知命令 exit 0；同信不再通知。送往 relay 開出之對話的後續訊息，收據另有 `mode: follow-up`。
+- `notified`：通知命令 exit 0，並記錄 `notified_at`；同信不再通知。送往 relay 開出之對話的後續訊息，收據另有 `mode: follow-up`。
+- `interrupted`：通知成功後原信仍停在 `new/` 未被 `read`，且派出的對話已封存或超過 `antigravity.pickup_timeout_minutes`（預設 30 分鐘；設為 `0` 停用逾時回收、仍回收已封存對話）。sidecar 已自動回報 `kind=result`（`status: interrupted`）給寄件者並 `ack` 原信；同時撤銷該對話的後續授權。
 - `failed`：命令非零；不自動重試，先讀 App sidecar 的錯誤紀錄。
 - `refused`：簽章驗證失敗，收據記錄原因；拒絕訊息只輸出一次，之後的輪次靜默略過。
-- `uncertain`／`attempting`：逾時或程序中斷，可能已送達。先看指定會話，**不要盲目重送**。
+- `uncertain`／`attempting`：逾時或程序中斷，可能已送達。先看指定會話，**不要盲目重送**；不會自動回收，超過 `--unpicked-minutes` 後會在 `relay status` 的「已通知未接單」段通報。
 
-因政策略過的信（寄件者、會話、專案、期限等不符）沒有收據，原因寫在 `app-delivery/skipped/<信件 ID>.json`，sidecar 紀錄只輸出一次 `status: skipped`。信停在 `new/` 卻沒有通知時，跑 `python -m agent_relay status`：「Antigravity 未投遞」一段會列出這封信與原因（SPEC 第 16 節）。
+因政策略過的信（寄件者、會話、專案、期限等不符）沒有收據，原因寫在 `app-delivery/skipped/<信件 ID>.json`，sidecar 紀錄只輸出一次 `status: skipped`。信停在 `new/` 卻沒有通知、或已通知卻無人接單時，跑 `python -m agent_relay status`：「Antigravity 未投遞」與「Antigravity 已通知未接單」兩段會列出信件與原因（SPEC 第 16 節）。
+
+> 實測 `agentapi new-conversation` 目前無 `--workspace` 參數，開出的頂層對話 `workspaces` 為空；在 Standard Sandbox 下執行 `python -m agent_relay read` 可能遭 `Access is denied` 阻擋而停等授權。sidecar 呼叫 `agentapi` 時已固定將 `cwd` 設為目標 `project`，並透過上述未接單回收避免死信靜默逾時；若需無人值守且免觸發無 workspace 沙盒授權，請優先派往已在目標 workspace 開啟的既有綁定會話（不帶 `antigravity-session:new`）。
 
 先記錄 `attempting` 再呼叫 API，並利用檔案的排他建立避免兩個程序同時發同信。這是偏向避免重複施工的策略，不是 exactly-once 保證。確定未送達且排除錯誤後，才由操作者備份並移走該張收據，允許下一輪補通知；不要重寄工單。排程正常時不反覆跑手動 smoke，不另建第二張試驗資料。
 

@@ -121,12 +121,15 @@ Use a single test task and stop once the checklist below is satisfied:
 
 Local delivery receipts are stored in `~/.agent-relay-antigravity/app-delivery/<message-id>.json`:
 
-- `notified`: the notification command exited 0; the same message will not be notified again. A follow-up to a relay-opened conversation additionally records `mode: follow-up`.
+- `notified`: the notification command exited 0 and recorded `notified_at`; the same message will not be notified again. A follow-up to a relay-opened conversation additionally records `mode: follow-up`.
+- `interrupted`: after `notified`, the original mail stayed in `new/` without being `read`, and either the spawned conversation was archived or `antigravity.pickup_timeout_minutes` elapsed (default 30; `0` disables timeout reaping while still reaping archived conversations). The sidecar automatically replied `kind=result` (`status: interrupted`) to the sender, acknowledged the original mail, and revoked follow-up authorization for that conversation.
 - `failed`: the command exited non-zero; no automatic retry—inspect the App sidecar error logs first.
 - `refused`: signature verification failed, with the reason recorded in the receipt; the refusal is printed once and silently skipped on subsequent cycles.
-- `uncertain` / `attempting`: timed out or interrupted mid-flight; delivery may already have succeeded. Check the target conversation first and **do not blindly resend**.
+- `uncertain` / `attempting`: timed out or interrupted mid-flight; delivery may already have succeeded. Check the target conversation first and **do not blindly resend**; these are not auto-reaped and surface under "unpicked Antigravity mail" in `relay status` once `--unpicked-minutes` elapses.
 
-Messages skipped by policy (sender, session, project, age and so on) get no receipt; the reason is written to `app-delivery/skipped/<message id>.json` and the sidecar log shows `status: skipped` once. When a message sits in `new/` without a notification, run `python -m agent_relay status`: its "undelivered Antigravity mail" section lists the message and the reason (SPEC Section 16).
+Messages skipped by policy (sender, session, project, age and so on) get no receipt; the reason is written to `app-delivery/skipped/<message id>.json` and the sidecar log shows `status: skipped` once. When a message sits in `new/` without a notification, or was notified without ever being read, run `python -m agent_relay status`: its "undelivered" and "unpicked" sections list the message and the reason (SPEC Section 16).
+
+> Note: `agentapi new-conversation` currently exposes no `--workspace` flag, so newly spawned top-level conversations have empty `workspaces`; running `python -m agent_relay read` under Standard Sandbox can hit `Access is denied` and stall awaiting approval. The sidecar sets `cwd` to the target `project` when invoking `agentapi` and relies on the unpicked reaper above so stalled dispatches report `interrupted` instead of timing out silently; for unattended runs without no-workspace sandbox prompts, prefer an existing workspace-bound conversation (omit `antigravity-session:new`).
 
 The sidecar creates an exclusive `attempting` receipt before calling the API so two processes cannot notify the same message concurrently. This errs on the side of preventing duplicate execution rather than guaranteeing exactly-once delivery. Only after confirming that the notification never arrived and fixing the underlying cause should the operator back up and remove that receipt so the next cycle can re-notify; do not resend the task message. When scheduled polling is healthy, do not repeatedly run manual smoke tests or create extra test messages.
 

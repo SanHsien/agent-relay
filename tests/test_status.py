@@ -125,6 +125,42 @@ class UndeliveredTests(unittest.TestCase):
             code = cli.main(["status", "--no-sync", "--undelivered-minutes", "30"])
         self.assertEqual(code, 8)
 
+    def test_notified_mail_still_in_new_past_unpicked_threshold_is_flagged_and_exits_8(self):
+        stalled = self.mail(60)
+        self.receipt(stalled, {"status": "notified", "notified_at": status._iso(self.now - 45 * 60),
+                               "conversation_id": "22222222-2222-4222-8222-222222222222"})
+        data = self.overview(undelivered_minutes=30, unpicked_minutes=30)
+        self.assertEqual(data["undelivered"], [])
+        self.assertEqual([item["id"] for item in data["unpicked"]], [stalled])
+        self.assertIn("已通知未接單", status.render(data))
+        self.assertIn(stalled, status.render(data))
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_STORE": self.cfg["store"], "AGENT_RELAY_AGENT": "commander"}), \
+                mock.patch("sys.stdout", new=io.StringIO()):
+            code = cli.main(["status", "--no-sync", "--unpicked-minutes", "30"])
+        self.assertEqual(code, 8)
+
+    def test_archived_new_conversation_is_immediately_flagged_unpicked(self):
+        fresh = self.mail(2)
+        conv = "33333333-3333-4333-8333-333333333333"
+        self.receipt(fresh, {"status": "notified", "mode": "new-conversation",
+                             "notified_at": status._iso(self.now - 120), "conversation_id": conv})
+        with mock.patch("agent_relay.antigravity_archive.read_annotation",
+                        return_value={"archived": True, "archived_at": 1700000000, "title": "t"}):
+            data = self.overview(undelivered_minutes=30, unpicked_minutes=0)
+        self.assertEqual([item["id"] for item in data["unpicked"]], [fresh])
+        self.assertIn("archived without reading mail", data["unpicked"][0]["reason"])
+
+    def test_fresh_notified_mail_is_not_flagged_unpicked_and_exits_0(self):
+        fresh = self.mail(5)
+        self.receipt(fresh, {"status": "notified", "notified_at": status._iso(self.now - 300)})
+        data = self.overview(undelivered_minutes=30, unpicked_minutes=30)
+        self.assertEqual(data["undelivered"], [])
+        self.assertEqual(data["unpicked"], [])
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_STORE": self.cfg["store"], "AGENT_RELAY_AGENT": "commander"}), \
+                mock.patch("sys.stdout", new=io.StringIO()):
+            code = cli.main(["status", "--no-sync", "--unpicked-minutes", "30"])
+        self.assertEqual(code, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

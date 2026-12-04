@@ -616,9 +616,10 @@ def cmd_status(args, cfg) -> int:
             gitsync.pull(Path(cfg["store"]))
         except gitsync.SyncError as exc:
             print(f"warning: store pull failed, showing the local copy: {exc}", file=sys.stderr)
-    data = relay_status.overview(cfg, args.stale_minutes, undelivered_minutes=args.undelivered_minutes)
+    data = relay_status.overview(cfg, args.stale_minutes, undelivered_minutes=args.undelivered_minutes,
+                                 unpicked_minutes=args.unpicked_minutes)
     _out(args, data, relay_status.render(data))
-    return 8 if any(h["stale"] for h in data["hosts"]) or data["overdue"] or data["undelivered"] else 0
+    return 8 if any(h["stale"] for h in data["hosts"]) or data["overdue"] or data["undelivered"] or data["unpicked"] else 0
 
 
 def cmd_gc(args, cfg) -> int:
@@ -867,6 +868,8 @@ def parser() -> argparse.ArgumentParser:
                    help="a heartbeat older than this counts as a stopped receiver")
     s.add_argument("--undelivered-minutes", type=float, default=relay_status.DEFAULT_UNDELIVERED_MIN,
                    help="antigravity mail in new/ this old without a notified receipt counts as undelivered")
+    s.add_argument("--unpicked-minutes", type=float, default=relay_status.DEFAULT_UNPICKED_MIN,
+                   help="antigravity mail still in new/ this long after notification counts as unpicked (0 disables timeout)")
     s.set_defaults(func=cmd_status)
 
     s = sub.add_parser("gc", help="remove finished dispatch worktrees, branches, run records and old done mail")

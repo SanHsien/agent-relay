@@ -20,10 +20,35 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import gitsync, procs, signing
+from . import envelope, gitsync, procs, signing
 from . import status as relay_status
 from .context import redact
 from .store import Store
+
+DEFAULT_PICKUP_TIMEOUT_MIN = 30
+
+
+def _iso_now(now: float | None = None) -> str:
+    ts = datetime.now(timezone.utc).timestamp() if now is None else now
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+
+
+def _parse_ts(value: object) -> float | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return None
+
+
+def _pickup_timeout_minutes(settings: dict) -> float:
+    raw = settings.get('pickup_timeout_minutes', DEFAULT_PICKUP_TIMEOUT_MIN)
+    if raw is None:
+        return DEFAULT_PICKUP_TIMEOUT_MIN
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw < 0:
+        raise ValueError('pickup_timeout_minutes must be a non-negative number')
+    return float(raw)
 
 
 def _write(path: Path, value: dict) -> None:
@@ -174,6 +199,86 @@ def _note_skip(state_dir: Path, mail: dict, reason: str) -> None:
     print(json.dumps(record, ensure_ascii=False), flush=True)
 
 
+def _reap_unpicked(home: Path, cfg: dict, settings: dict, store: Store, state_dir: Path,
+                   *, sync: bool) -> list[dict]:
+    """Answer `interrupted` for notified mails still sitting in new/ when their conversation
+    was archived without reading, or when pickup_timeout_minutes has elapsed."""
+    now = datetime.now(timezone.utc).timestamp()
+    timeout_min = _pickup_timeout_minutes(settings)
+    key, _ = signing.settings(cfg, home)
+    agent = cfg['agent']
+    reaped: list[dict] = []
+    for _state, mail in store.list(agent, ('new',)):
+        receipt_path = state_dir / f"{mail['id']}.json"
+        try:
+            receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(receipt, dict) or receipt.get('status') != 'notified' or receipt.get('reaped_at'):
+            continue
+        conv_id = _canonical_uuid(receipt.get('conversation_id'))
+        reason: str | None = None
+        if receipt.get('mode') == 'new-conversation' and conv_id:
+            from . import antigravity_archive  # local: antigravity_archive imports _canonical_uuid from here
+            if antigravity_archive.read_annotation(conv_id).get('archived') is True:
+                reason = f"conversation {conv_id} archived without reading mail"
+        if reason is None and timeout_min > 0:
+            since = _parse_ts(receipt.get('notified_at')) or _parse_ts(mail.get('created_at'))
+            if since is not None and (now - since) >= timeout_min * 60:
+                target = conv_id or receipt.get('conversation_id') or 'bound'
+                reason = (f"not read within {timeout_min:g} minutes "
+                          f"(conversation {target} may be stalled on sandbox/approval)")
+        if reason is None:
+            continue
+        result_meta = {'status': 'interrupted', 'reason': reason}
+        if conv_id:
+            result_meta['conversation_id'] = conv_id
+        body = (
+            f"status: interrupted\n"
+            f"原因: {reason}\n"
+            "原信仍留在 mailboxes/antigravity/new/（會話未執行 agent_relay read），"
+            "已由 Antigravity sidecar 自動回收並結案原信，可改派或重寄。\n"
+        )
+        reply = envelope.build(
+            sender=agent,
+            to=mail['from'],
+            subject=f"interrupted: {mail['subject']}"[:200],
+            body=redact(body),
+            kind='result',
+            priority='high',
+            reply_to=mail['id'],
+            thread=mail.get('thread') or mail['id'],
+            project=mail.get('project'),
+            result=result_meta,
+        )
+        if key:
+            try:
+                reply = signing.sign(reply, key)
+            except signing.SigningError:
+                pass  # a reaper reply must still go out; the sender sees it unsigned
+        store.deliver(reply)
+        store.ack(agent, mail['id'])
+        receipt.update(
+            status='interrupted',
+            reaped_at=_iso_now(now),
+            reaped_reason=reason,
+            reply_id=reply['id'],
+        )
+        _write(receipt_path, receipt)
+        event = {
+            'id': mail['id'],
+            'status': 'interrupted',
+            'reason': reason,
+            'conversation_id': receipt.get('conversation_id'),
+            'reply_id': reply['id'],
+        }
+        print(json.dumps(event, ensure_ascii=False), flush=True)
+        reaped.append(event)
+    if reaped and sync:
+        gitsync.sync(Path(cfg['store']), f"relay: antigravity reaped {len(reaped)} unpicked")
+    return reaped
+
+
 def _deliver(home: Path, *, sync: bool) -> dict:
     """At most one notification per cycle; attempted sends are never auto-retried."""
     cfg = json.loads((home / 'config.json').read_text(encoding='utf-8'))
@@ -193,8 +298,10 @@ def _deliver(home: Path, *, sync: bool) -> dict:
     state_dir = home / 'app-delivery'
     state_dir.mkdir(parents=True, exist_ok=True)
     _, allowed = signing.settings(cfg, home)
+    store = Store(cfg['store'])
+    reaped = _reap_unpicked(home, cfg, settings, store, state_dir, sync=sync)
     opened = _opened_sessions(state_dir)
-    for state, mail in Store(cfg['store']).list(agent):
+    for state, mail in store.list(agent):
         if state != 'new' or (state_dir / f"{mail['id']}.json").exists():
             continue  # a receipt already settled this mail (notified, failed, refused, ...)
         skip, target_session, project, new_conv = _route(mail, settings, session, senders, repos, opened)
@@ -239,9 +346,11 @@ def _deliver(home: Path, *, sync: bool) -> dict:
             [*argv, 'send-message', target_session, notification]
         )
         try:
-            proc = procs.run(cmd,
-                             capture_output=True, text=True, encoding='utf-8', errors='replace',
-                             timeout=30, check=False)
+            run_kwargs: dict = dict(capture_output=True, text=True, encoding='utf-8', errors='replace',
+                                    timeout=30, check=False)
+            if project is not None:
+                run_kwargs['cwd'] = str(project)
+            proc = procs.run(cmd, **run_kwargs)
             result.update(status='notified' if proc.returncode == 0 else 'failed', exit=proc.returncode)
             if new_conv and proc.returncode == 0 and isinstance(getattr(proc, 'stdout', None), str) and proc.stdout:
                 try:
@@ -256,9 +365,10 @@ def _deliver(home: Path, *, sync: bool) -> dict:
         except (OSError, subprocess.TimeoutExpired) as exc:
             # Delivery may already have happened. Retain receipt; do not duplicate work.
             result.update(status='uncertain', error=type(exc).__name__)
+        result['notified_at'] = _iso_now()
         _write(receipt, result)
         return result
-    return {'status': 'idle'}
+    return {'status': 'idle', 'reaped': reaped} if reaped else {'status': 'idle'}
 
 
 INSTANCE_FILE = 'sidecar.pid'
