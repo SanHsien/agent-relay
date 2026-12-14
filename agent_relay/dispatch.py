@@ -117,6 +117,50 @@ def failure_text(log_file: Path) -> str:
     return "\n".join(picked + plain[-8:])
 
 
+# One notice per quota outage, shared with the other Codex launchers on this machine
+# (they touch the same stamp), so the maintainer gets one message, not one per worker.
+LIMIT_NOTICE_WINDOW_S = 1200
+DEFAULT_LIMIT_NOTIFIER = Path.home() / ".claude" / "scripts" / "telegram-send.sh"
+
+
+def limit_stamp() -> Path:
+    import tempfile
+    return Path(os.environ.get("CODEX_LIMIT_STAMP") or Path(tempfile.gettempdir()) / "codex-limit-notified")
+
+
+def notify_limit(runtime: str, label: str, log_file: Path, cfg: dict | None = None,
+                 now: float | None = None) -> bool:
+    """Tell the maintainer a runtime hit its usage limit. True when a notice was sent.
+
+    `dispatch.limit_notify` in the config is the command (a list; `{message}` is replaced);
+    without it, ~/.claude/scripts/telegram-send.sh when present. Nothing configured, a
+    notice inside the shared window, or a failing notifier never fails the run.
+    """
+    now = time.time() if now is None else now
+    stamp = limit_stamp()
+    try:
+        if stamp.is_file() and now - stamp.stat().st_mtime < LIMIT_NOTICE_WINDOW_S:
+            return False
+    except OSError:
+        pass
+    command = ((cfg or {}).get("dispatch") or {}).get("limit_notify")
+    if not command and DEFAULT_LIMIT_NOTIFIER.is_file():
+        command = ["bash", str(DEFAULT_LIMIT_NOTIFIER), "{message}"]
+    if not command:
+        return False
+    detail = redact(failure_text(log_file))[-160:].replace("\n", " ")
+    message = f"{runtime} 額度用完，relay 派工中斷：{label}。訊息：{detail}"
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+        os.utime(stamp, (now, now))
+        procs.run([part.replace("{message}", message) for part in command],
+                       capture_output=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
 def classify_failure(log_file: Path) -> str | None:
     """'rate-limited' (switch runtime), 'transient' (resume in place) or None (a real failure)."""
     text = failure_text(log_file)
@@ -1237,6 +1281,9 @@ def dispatch(env_id: str, agent: str, cfg: dict, sync: bool = True, force: bool 
                 status, code = run(argv, worktree, run_dir / "output.log", timeout_s, stdin_text,
                                    extra_env=worker_env(spec, worktree, run_dir, holder, cfg))
                 failure = classify_failure(run_dir / "output.log") if status == "failed" else None
+                if failure == "rate-limited" and spec["runtime"] == "codex":
+                    # Before any fallback or give-up: the maintainer may want to switch accounts.
+                    notify_limit("Codex", env_id, run_dir / "output.log", cfg)
                 if spec["runtime"] == "hermes":
                     usage = hermes_usage(run_dir)
                     usages.append({"attempt": len(attempts) + 1, **(usage or {"report": "missing"})})

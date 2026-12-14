@@ -209,6 +209,21 @@ class DispatchAutoTests(unittest.TestCase):
         self.assertEqual(report["status"], "ok")
         self.assertIn("rate-limited", self.reply(env)["body"])
 
+    def test_a_codex_worker_hitting_its_limit_notifies_the_maintainer(self):
+        env = self.send("重構鎖的競態")
+        quotas = {**FREE, "claude": Quota("claude", 95, 10)}
+        with mock.patch.object(dispatch, "notify_limit") as notify:
+            _, seen = self.run_with(env, quotas, ["print('ERROR: usage limit'); raise SystemExit(1)", "pass"])
+        self.assertEqual(seen[0][0], "codex")
+        notify.assert_called_once()
+        self.assertEqual(notify.call_args.args[:2], ("Codex", env["id"]))
+
+    def test_a_claude_limit_does_not_send_the_codex_notice(self):
+        env = self.send("重構鎖的競態")
+        with mock.patch.object(dispatch, "notify_limit") as notify:
+            self.run_with(env, FREE, ["print('Error: 429 Too Many Requests'); raise SystemExit(1)", "pass"])
+        notify.assert_not_called()
+
     def test_transient_failure_resumes_in_place_once(self):
         env = self.send("加 power 函式")
         report, seen = self.run_with(env, FREE, ["print('ECONNRESET'); raise SystemExit(1)", "pass"])
@@ -391,3 +406,61 @@ class SecondReviewTests(DispatchAutoTests):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LimitNoticeTests(unittest.TestCase):
+    """A relay Codex worker that hits its usage limit tells the maintainer once (12-14 two silent failures)."""
+
+    LIMIT = "ERROR: You've hit your usage limit. Try again at 11:28 PM."
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.log = self.tmp / "output.log"
+        self.log.write_text(self.LIMIT, encoding="utf-8")
+        self.stamp = self.tmp / "stamp"
+        patcher = mock.patch.dict(os.environ, {"CODEX_LIMIT_STAMP": str(self.stamp)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.cfg = {"dispatch": {"limit_notify": ["notify", "{message}"]}}
+
+    def notify(self, now):
+        with mock.patch.object(dispatch.procs, "run") as run:
+            sent = dispatch.notify_limit("Codex", "env1", self.log, self.cfg, now=now)
+        return sent, run
+
+    def test_a_limit_sends_one_notice_naming_the_job_and_the_reset(self):
+        sent, run = self.notify(1_000_000)
+        self.assertTrue(sent)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[0], "notify")
+        self.assertIn("env1", argv[1])
+        self.assertIn("11:28 PM", argv[1])
+        self.assertTrue(self.stamp.is_file())
+
+    def test_a_second_limit_inside_the_shared_window_stays_silent(self):
+        self.notify(1_000_000)
+        sent, run = self.notify(1_000_000 + 600)
+        self.assertFalse(sent)
+        run.assert_not_called()
+
+    def test_another_launcher_notice_counts_too(self):
+        """codex-run.sh and review_pipeline touch the same stamp file."""
+        self.stamp.touch()
+        sent, _ = self.notify(time.time() + 60)
+        self.assertFalse(sent)
+
+    def test_after_the_window_it_notifies_again(self):
+        self.notify(1_000_000)
+        sent, _ = self.notify(1_000_000 + dispatch.LIMIT_NOTICE_WINDOW_S + 1)
+        self.assertTrue(sent)
+
+    def test_nothing_configured_sends_nothing_and_does_not_fail(self):
+        with mock.patch.object(dispatch, "DEFAULT_LIMIT_NOTIFIER", self.tmp / "missing.sh"):
+            sent = dispatch.notify_limit("Codex", "env1", self.log, {}, now=1_000_000)
+        self.assertFalse(sent)
+
+    def test_a_broken_notifier_never_fails_the_run(self):
+        with mock.patch.object(dispatch.procs, "run", side_effect=OSError("no bash")):
+            sent = dispatch.notify_limit("Codex", "env1", self.log, self.cfg, now=1_000_000)
+        self.assertFalse(sent)
