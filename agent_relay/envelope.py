@@ -61,6 +61,7 @@ def build(
     result: dict | None = None,
     question: dict | None = None,
     sender_session: str | None = None,
+    model: str | None = None,
 ) -> dict:
     now = datetime.now(timezone.utc)
     env_id = new_id(now)
@@ -85,6 +86,8 @@ def build(
         env["refs"] = list(refs)
     if sender_session is not None:  # "" is a value, not "absent": validate() refuses it
         env["sender_session"] = sender_session
+    if model is not None:  # "" is a value, not "absent": validate() refuses it
+        env["model"] = model
     if dispatch:
         env["dispatch"] = dispatch
     if result:
@@ -162,6 +165,10 @@ def validate(env: dict) -> None:
             raise EnvelopeError(f"{key} must be one line")
     if "sender_session" in env:
         check_session(env["sender_session"])
+    if "model" in env and (not isinstance(env["model"], str) or not env["model"].strip()
+                           or any(ch in env["model"] for ch in (chr(10), chr(13)))):
+        # Only the shape here; the sidecar applies the dispatch MODEL_RE and records a refusal in its receipt.
+        raise EnvelopeError("model must be a non-empty one-line string")
     refs = env.get("refs", [])
     if not (isinstance(refs, list) and all(isinstance(r, str) for r in refs)):
         raise EnvelopeError("refs must be a list of strings")

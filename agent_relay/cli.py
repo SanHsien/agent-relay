@@ -203,6 +203,7 @@ def _deliver_envelope(
     dispatch: dict | None = None,
     question: dict | None = None,
     session: str | None = None,
+    model: str | None = None,
     override_verdict: dict | None = None,
     override_reason: str | None = None,
     pull_first: bool = True,
@@ -229,6 +230,7 @@ def _deliver_envelope(
         dispatch=dispatch,
         question=question,
         sender_session=session,
+        model=model,
     )
     key = signing.settings(cfg, config.home())[0]
     if key:
@@ -265,6 +267,8 @@ def _send_allowlist(args, cfg, kind):
 
 def cmd_send(args, cfg) -> int:
     body = _read_body(args)
+    if args.model is not None and not dispatcher.MODEL_RE.fullmatch(args.model):
+        raise SystemExit(f"--model {args.model!r} is not a valid model id (1-64 chars: letters, digits, . _ : / -)")
     sender = _agent(args, cfg, "sender")
     checked = _send_allowlist(args, cfg, args.kind)
     if checked is None:
@@ -285,6 +289,7 @@ def cmd_send(args, cfg) -> int:
         refs=args.ref,
         dispatch=_dispatch_spec(args),
         session=_resolve_session(args.from_session),
+        model=args.model,
         override_verdict=verdict,
         override_reason=reason,
     )
@@ -751,7 +756,7 @@ def parser() -> argparse.ArgumentParser:
                    help="runtime the receiver should start; auto = receiver picks by complexity and its quotas")
     g.add_argument("--repo", help="receiver-side git repo, or asr:<session>")
     g.add_argument("--mode", default="build", choices=dispatcher.MODES)
-    g.add_argument("--model")
+    g.add_argument("--model", help="requested model id: goes into the dispatch spec, and into the letter itself (envelope field model; --to antigravity: the sidecar starts a new conversation on it)")
     g.add_argument("--effort")
     g.add_argument("--timeout", type=int, default=dispatcher.DEFAULT_TIMEOUT_MIN, help="minutes")
     g.add_argument("--path", action="append", help="file pattern the worker may change (checked out); repeatable")

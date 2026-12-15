@@ -23,6 +23,7 @@ from pathlib import Path
 from . import envelope, gitsync, procs, signing
 from . import status as relay_status
 from .context import redact
+from .dispatch import MODEL_RE
 from .store import Store, StoreError
 
 DEFAULT_PICKUP_TIMEOUT_MIN = 30
@@ -353,8 +354,22 @@ def _deliver(home: Path, *, sync: bool) -> dict:
             result['mode'] = 'new-conversation'
         elif target_session != session:
             result['mode'] = 'follow-up'  # never 'new-conversation': it must not vouch for anything
+        # The receipt, not Antigravity's self-report, is the record of which model was requested.
+        requested = mail.get('model')
+        result['model'] = redact(str(requested))[:64] if requested is not None else None
+        model_arg: list[str] = []
+        if requested is not None:
+            if not new_conv:
+                result['model_applied'] = False
+                result['model_note'] = 'not passed: only a new conversation takes a model'
+            elif isinstance(requested, str) and MODEL_RE.fullmatch(requested):
+                model_arg = [f"--model={requested}"]
+                result['model_applied'] = True
+            else:
+                result['model_applied'] = False
+                result['model_note'] = 'not passed: model id failed validation'
         cmd = (
-            [*argv, 'new-conversation', f"--title={conversation_title(mail)}", notification]
+            [*argv, 'new-conversation', f"--title={conversation_title(mail)}", *model_arg, notification]
             if new_conv else
             [*argv, 'send-message', target_session, notification]
         )
