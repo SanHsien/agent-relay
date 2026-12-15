@@ -128,6 +128,12 @@ def limit_stamp() -> Path:
     return Path(os.environ.get("CODEX_LIMIT_STAMP") or Path(tempfile.gettempdir()) / "codex-limit-notified")
 
 
+def limit_reset_text(text: str) -> str:
+    """The reset time a usage-limit message names ("Dec 19th, 2026 2:10 PM"), or ""."""
+    match = re.search(r"try again at (.+?[AP]M)", text, re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
+
 def notify_limit(runtime: str, label: str, log_file: Path, cfg: dict | None = None,
                  now: float | None = None) -> bool:
     """Tell the maintainer a runtime hit its usage limit. True when a notice was sent.
@@ -138,9 +144,17 @@ def notify_limit(runtime: str, label: str, log_file: Path, cfg: dict | None = No
     """
     now = time.time() if now is None else now
     stamp = limit_stamp()
+    text = failure_text(log_file)
+    reset = limit_reset_text(text)
     try:
-        if stamp.is_file() and now - stamp.stat().st_mtime < LIMIT_NOTICE_WINDOW_S:
-            return False
+        if stamp.is_file():
+            if reset:
+                # One outage = one reset time: retries of the same outage stay silent
+                # however long the wait (12-14..15: ~55 alerts, one per 20-minute retry).
+                if stamp.read_text(encoding="utf-8", errors="replace").strip() == reset:
+                    return False
+            elif now - stamp.stat().st_mtime < LIMIT_NOTICE_WINDOW_S:
+                return False
     except OSError:
         pass
     command = ((cfg or {}).get("dispatch") or {}).get("limit_notify")
@@ -148,11 +162,12 @@ def notify_limit(runtime: str, label: str, log_file: Path, cfg: dict | None = No
         command = ["bash", str(DEFAULT_LIMIT_NOTIFIER), "{message}"]
     if not command:
         return False
-    detail = redact(failure_text(log_file))[-160:].replace("\n", " ")
-    message = f"{runtime} 額度用完，relay 派工中斷：{label}。訊息：{detail}"
+    detail = redact(text)[-160:].replace("\n", " ")
+    message = (f"{runtime} 額度用完，relay 派工 {label} 暫停到 {reset} 重置後再跑，不用處理。"
+               if reset else f"{runtime} 派工中斷：{label}。訊息：{detail}")
     try:
         stamp.parent.mkdir(parents=True, exist_ok=True)
-        stamp.touch()
+        stamp.write_text(reset, encoding="utf-8")
         os.utime(stamp, (now, now))
         procs.run([part.replace("{message}", message) for part in command],
                        capture_output=True, timeout=60, check=False)

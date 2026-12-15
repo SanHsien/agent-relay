@@ -445,15 +445,37 @@ class LimitNoticeTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_another_launcher_notice_counts_too(self):
-        """codex-run.sh and review_pipeline touch the same stamp file."""
-        self.stamp.touch()
+        """codex-run.sh writes the same reset time into the shared stamp file."""
+        self.stamp.write_text("11:28 PM", encoding="utf-8")
         sent, _ = self.notify(time.time() + 60)
         self.assertFalse(sent)
 
-    def test_after_the_window_it_notifies_again(self):
+    def test_retries_of_the_same_outage_stay_silent_however_long_the_wait(self):
+        """12-14..15: a 20-minute retry loop sent ~55 alerts for one weekly-quota outage."""
         self.notify(1_000_000)
-        sent, _ = self.notify(1_000_000 + dispatch.LIMIT_NOTICE_WINDOW_S + 1)
+        sent, run = self.notify(1_000_000 + 4 * 24 * 3600)
+        self.assertFalse(sent)
+        run.assert_not_called()
+
+    def test_a_new_outage_with_a_different_reset_notifies_again(self):
+        self.notify(1_000_000)
+        self.log.write_text("ERROR: You've hit your usage limit. try again at Dec 19th, 2026 2:10 PM.",
+                            encoding="utf-8")
+        sent, run = self.notify(1_000_000 + 60)
         self.assertTrue(sent)
+        self.assertIn("Dec 19th, 2026 2:10 PM", run.call_args.args[0][1])
+
+    def test_the_notice_does_not_ask_the_maintainer_to_switch_accounts(self):
+        _, run = self.notify(1_000_000)
+        self.assertNotIn("換", run.call_args.args[0][1])
+
+    def test_without_a_reset_time_the_window_still_applies(self):
+        self.log.write_text("stream disconnected: Reconnecting... 5/5", encoding="utf-8")
+        self.notify(1_000_000)
+        quiet, _ = self.notify(1_000_000 + 600)
+        again, _ = self.notify(1_000_000 + dispatch.LIMIT_NOTICE_WINDOW_S + 1)
+        self.assertFalse(quiet)
+        self.assertTrue(again)
 
     def test_nothing_configured_sends_nothing_and_does_not_fail(self):
         with mock.patch.object(dispatch, "DEFAULT_LIMIT_NOTIFIER", self.tmp / "missing.sh"):
