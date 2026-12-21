@@ -4,7 +4,7 @@
 
 本手冊規範跨主機、跨虛擬桌面（Desktop）之間的多 Agent 派工協調機制，重點在於實現**「無人手動干預、跨端自動派工」**，並徹底杜絕無頭包裹（Wrapping）造成的風控問題。
 
-> **現行政策註記**：`--run agy` 與 `dispatch.default=agy` 已依政策停用；派工給 Antigravity 請統一透過 Desktop App 路由（`python -m agent_relay send --to antigravity --kind task --subject <subject> --project <repo> --ref antigravity-session:new`）。
+> **現行政策註記（2026-12-21 更新）**：Antigravity 條款第 6 條允許以官方 CLI headless 模式、當子代理呼叫，`--run agy`（`agy --print … --mode plan --sandbox` 唯讀工人）已重新啟用。要改檔的工作仍派給 Desktop App（`python -m agent_relay send --to antigravity --kind task --subject <subject> --project <repo> --ref antigravity-session:new`）。OAuth token 轉送與模型代理仍禁止。
 
 ---
 

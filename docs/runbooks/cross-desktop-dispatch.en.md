@@ -4,7 +4,7 @@ English | [繁體中文](cross-desktop-dispatch.md)
 
 This runbook defines cross-host and cross-desktop multi-agent task dispatch patterns designed for **zero manual intervention** while avoiding headless wrapping and policy violations.
 
-> **Current Policy Note**: `--run agy` and `dispatch.default=agy` are disabled by policy; route Antigravity dispatches through the Desktop app (`python -m agent_relay send --to antigravity --kind task --subject <subject> --project <repo> --ref antigravity-session:new`).
+> **Current Policy Note (updated 2026-12-21)**: Antigravity terms §6 permit headless CLI use and calling it as a subagent, so `--run agy` (a read-only `agy --print … --mode plan --sandbox` worker) is re-enabled. Work that changes files still goes to the Desktop app (`python -m agent_relay send --to antigravity --kind task --subject <subject> --project <repo> --ref antigravity-session:new`). OAuth-token reuse and model proxies stay prohibited.
 
 ---
 
