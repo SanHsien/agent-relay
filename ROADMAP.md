@@ -32,6 +32,7 @@
 | R7 同一討論串只跑一個工人的選項（預設維持並行） | 工單之間實際出現先後相依、並行導致衝突 | 新測試：開啟時同 thread 第二封等第一封結束；關閉時照舊並行 | Claude Opus | `agent_relay/dispatch.py` `take_task()`（比照 `.owner`） |
 | R8 中斷續跑：`interrupted` 回信附保留的 worktree 與分支，重寄可指定從該分支接著做 | 中斷後從頭重做的成本實際造成困擾，且先定好半成品可信度的判準 | 新測試：重寄指定分支時工人從該分支開工；未指定時照舊從 base | Claude Opus | `agent_relay/dispatch.py` `reap_interrupted()`、`make_worktree()` |
 | R9 「工人需要人決定」的書面慣例：`needs-input` 結果加一封 `question`，指揮者 `answer` 後同討論串重派 | 工人實際卡在需要人決定、又沒有既定回法 | 只改 SPEC（中英）與派工信範本；不改執行流程 | Claude Sonnet | `SPEC.md` 第 6 節、`docs/templates/` |
+| R10 回信送進既有的 Codex 桌面版對話（`codex queue --thread <id> --message <通知> --resume`），比照 Antigravity 的 `agentapi send-message` | 維護者改從 Codex 桌面版當指揮，需要結果自動回到同一個對話；目前由 Claude 指揮，用不到 | 收到簽章有效的回信才送一則短通知（只含信件 ID，不含內文）；同一封不重送；額度到 `advisor.codex_limits` 時不喚醒；新測試涵蓋三者 | Claude Sonnet | 2026-12-22 評估 Threads `@liishygo` 的「ChatGPT 桌面版與 Antigravity 桌面版互聊」：共用資料夾加任務檔的做法本 repo 已有，只缺這個方向 |
 
 ## 刻意不做
 | 不做什麼 | 理由 | 什麼情況下重新考慮 |
