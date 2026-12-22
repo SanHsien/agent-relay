@@ -97,6 +97,15 @@ class QuotaSourceTests(unittest.TestCase):
         self.assertEqual((q.five_hour, q.weekly, q.resets_at), (91.0, 14.0, 2000000000.0))
         self.assertTrue(q.blocked())
 
+    def test_codex_limits_come_from_the_receivers_settings(self):
+        out = json.dumps({"usage": {"primary_window": {"used_percent": 71, "reset_at": 2000000000},
+                                    "secondary_window": {"used_percent": 14, "reset_at": 2100000000}}})
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout=out)):
+            shared = advisor.codex_quota(["x"], limits={"five_hour": 70, "weekly": 80})
+            self.assertEqual((shared.blocked(), shared.resets_at), (True, 2000000000.0))
+            for limits in (None, {"five_hour": "bad", "weekly": 0}, []):
+                self.assertFalse(advisor.codex_quota(["x"], limits=limits).blocked())
+
     def test_codex_checker_missing_or_broken(self):
         self.assertIsNone(advisor.codex_quota(None).five_hour)
         with mock.patch("subprocess.run", side_effect=OSError("no node")):
@@ -157,9 +166,9 @@ class DispatchAutoTests(unittest.TestCase):
                                  "senders": ["commander"], "require_signature": False}}
         self.store = Store(self.cfg["store"])
 
-    def send(self, subject):
+    def send(self, subject, runtime="auto"):
         env = envelope.build(sender="commander", to="cc", subject=subject, body="b", kind="task",
-                             dispatch={"runtime": "auto", "repo": str(self.repo), "timeout_minutes": 1})
+                             dispatch={"runtime": runtime, "repo": str(self.repo), "timeout_minutes": 1})
         self.store.deliver(env)
         return env
 
@@ -194,6 +203,13 @@ class DispatchAutoTests(unittest.TestCase):
         report, seen = self.run_with(env, quotas, [])
         self.assertEqual((report["status"], seen), ("deferred", []))
         self.assertIn("status: deferred", self.reply(env)["body"])
+
+    def test_naming_codex_does_not_bypass_a_reserved_share(self):
+        spent = {"codex": Quota("codex", 71, 1, five_hour_limit=70)}
+        env = self.send("重構鎖的競態", runtime="codex")
+        self.cfg["advisor"] = {"codex_limits": {"five_hour": 70}}
+        report, seen = self.run_with(env, spent, [])
+        self.assertEqual((report["status"], seen), ("deferred", []))
 
     def test_rate_limit_switches_to_fallback(self):
         env = self.send("重構鎖的競態")

@@ -1227,6 +1227,13 @@ def dispatch(env_id: str, agent: str, cfg: dict, sync: bool = True, force: bool 
                 spec["model"] = decision.model
             if decision.effort:
                 spec["effort"] = decision.effort
+        elif spec["runtime"] == "codex" and (cfg.get("advisor") or {}).get("codex_limits"):
+            # A sender naming codex must not spend the share its owner reserved for himself.
+            quota = advisor.snapshot(cfg)["codex"]
+            if quota.blocked():
+                when = time.strftime("%Y-%m-%d %H:%M", time.localtime(quota.resets_at)) if quota.resets_at else "未知"
+                raise Deferred(f"codex 額度已到這台機器設定的上限（5 小時 {quota.five_hour}%／週 {quota.weekly}%），"
+                               f"{when} 重置後再寄，或改派其他 runtime。")
         policy = cfg.get("dispatch") or {}
         wait_min = _positive_int(policy.get("queue_wait_minutes")) or DEFAULT_QUEUE_WAIT_MIN
         slot = acquire_slot(env_id, _positive_int(policy.get("max_concurrent")),

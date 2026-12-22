@@ -295,7 +295,7 @@ git 狀態                                  分支、已追蹤但未提交的檔
    │    codex：codex-reset-checker --json（SanHsien/codex-reset-checker；設 advisor.codex_quota_command）
    │    agy：無本機來源，視為未知（可用）
    ▼
-路由表（照 agent-advisor 的分工）            額度門檻：5 小時 ≥ 90% 或週 ≥ 95% 就跳過
+路由表（照 agent-advisor 的分工）            額度門檻：5 小時 ≥ 90% 或週 ≥ 95% 就跳過（codex 可設）
   high   claude/opus → codex(effort high) → claude/sonnet
   medium claude/sonnet → codex(effort medium) → agy
   low    agy → claude/haiku → codex(effort low)
@@ -318,8 +318,11 @@ git 狀態                                  分支、已追蹤但未提交的檔
 
 ```json
 "advisor": {"codex_quota_command": ["node", "C:/GitHub/codex-reset-checker/bin/codex-reset-checker.js"],
+            "codex_limits": {"five_hour": 70, "weekly": 80},
             "claude_status_file": "C:/Users/<you>/.claude/agentdeck-status.json"}
 ```
+
+`codex_limits`（選用）給和人共用 Codex 帳號的機器：改掉 codex 的兩個門檻，而且派工信直接指定 `--run codex` 時也會檢查，到上限回 `deferred`。沒設時，直接指定的 runtime 不查額度。
 
 未涵蓋：Antigravity-Manager 的帳號切換（那是帳號設定的變更，不由 relay 自動做）；agy 的額度。
 

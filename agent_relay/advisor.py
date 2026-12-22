@@ -58,10 +58,12 @@ class Quota:
     weekly: float | None = None
     resets_at: float | None = None  # epoch seconds of the window that blocks it
     source: str = "unknown"
+    five_hour_limit: float = FIVE_HOUR_LIMIT
+    weekly_limit: float = WEEKLY_LIMIT
 
     def blocked(self) -> bool:
-        return ((self.five_hour is not None and self.five_hour >= FIVE_HOUR_LIMIT)
-                or (self.weekly is not None and self.weekly >= WEEKLY_LIMIT))
+        return ((self.five_hour is not None and self.five_hour >= self.five_hour_limit)
+                or (self.weekly is not None and self.weekly >= self.weekly_limit))
 
 
 @dataclass
@@ -150,7 +152,13 @@ def claude_quota(status_file: Path | None = None, now: float | None = None) -> Q
     return out
 
 
-def codex_quota(command: list[str] | None, now: float | None = None, timeout: float = 30) -> Quota:
+def _limit(value, default: float) -> float:
+    number = _num(value)
+    return number if number is not None and 0 < number <= 100 else default
+
+
+def codex_quota(command: list[str] | None, now: float | None = None, timeout: float = 30,
+                limits: dict | None = None) -> Quota:
     """codex-reset-checker --json: usage.primary_window (5h) and secondary_window (weekly)."""
     if not command:
         return Quota("codex")
@@ -167,15 +175,18 @@ def codex_quota(command: list[str] | None, now: float | None = None, timeout: fl
     primary, secondary = _dict(usage.get("primary_window")), _dict(usage.get("secondary_window"))
     f_used, f_reset = _window(_num(primary.get("used_percent")), _num(primary.get("reset_at")), now)
     w_used, w_reset = _window(_num(secondary.get("used_percent")), _num(secondary.get("reset_at")), now)
-    out = Quota("codex", f_used, w_used, source="codex-reset-checker")
+    limits = _dict(limits)
+    out = Quota("codex", f_used, w_used, source="codex-reset-checker",
+                five_hour_limit=_limit(limits.get("five_hour"), FIVE_HOUR_LIMIT),
+                weekly_limit=_limit(limits.get("weekly"), WEEKLY_LIMIT))
     out.resets_at = _blocking_reset(out, {"five_hour": f_reset, "seven_day": w_reset})
     return out
 
 
 def _blocking_reset(quota: Quota, resets: dict) -> float | None:
-    if quota.weekly is not None and quota.weekly >= WEEKLY_LIMIT:
+    if quota.weekly is not None and quota.weekly >= quota.weekly_limit:
         return resets.get("seven_day")
-    if quota.five_hour is not None and quota.five_hour >= FIVE_HOUR_LIMIT:
+    if quota.five_hour is not None and quota.five_hour >= quota.five_hour_limit:
         return resets.get("five_hour")
     return None
 
@@ -190,7 +201,7 @@ def snapshot(cfg: dict) -> dict[str, Quota]:
     status = settings.get("claude_status_file")
     return {
         "claude": claude_quota(Path(status) if status else None),
-        "codex": codex_quota(command),
+        "codex": codex_quota(command, limits=settings.get("codex_limits")),
         "agy": Quota("agy"),
     }
 

@@ -295,7 +295,7 @@ Quota ── claude: ~/.claude/agentdeck-status.json (written by agentdeck statu
    │     codex:  codex-reset-checker --json (SanHsien/codex-reset-checker; set advisor.codex_quota_command)
    │     agy:    no local source, treated as unknown (available)
    ▼
-Routing table (aligned with agent-advisor)            Quota ceiling: skip if 5h ≥ 90% or weekly ≥ 95%
+Routing table (aligned with agent-advisor)            Quota ceiling: skip if 5h ≥ 90% or weekly ≥ 95% (codex: configurable)
   high   claude/opus → codex(effort high) → claude/sonnet
   medium claude/sonnet → codex(effort medium) → agy
   low    agy → claude/haiku → codex(effort low)
@@ -318,8 +318,11 @@ Routing table (aligned with agent-advisor)            Quota ceiling: skip if 5h 
 
 ```json
 "advisor": {"codex_quota_command": ["node", "C:/GitHub/codex-reset-checker/bin/codex-reset-checker.js"],
+            "codex_limits": {"five_hour": 70, "weekly": 80},
             "claude_status_file": "C:/Users/<you>/.claude/agentdeck-status.json"}
 ```
+
+`codex_limits` (optional) is for a machine whose Codex account is shared with a person: it replaces both codex ceilings, and a dispatch that names `--run codex` directly is checked too and answered `deferred` at the ceiling. Without it, a runtime named directly is not checked against quota.
 
 Out of scope: account switching via Antigravity-Manager (account mutation is never performed automatically by relay) and local quota lookup for `agy`.
 
