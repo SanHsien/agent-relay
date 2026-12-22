@@ -4,6 +4,8 @@
 
 這份規格定義各 Agent（Claude Code、Codex、Antigravity、Hermes、指揮者）之間怎麼寄信、收信、按門鈴。參考實作是本 repo 的 `agent_relay/`。任何語言照這份規格讀寫檔案都能互通，不一定要用參考 CLI。
 
+寄件者用完整 ID 取消或重寄自己在 new/、cur/ 的信。先封存本機紀錄中對應的 Antigravity 新對話，再將原信移入 done/，不改簽章。找不到信、已結案或封存失敗時回傳非零。重寄保留原內容，追加 refs 項目 `resend-of:<id>`，可改收件者與模型。取消紀錄存於 `audit/cancellations/<id>.json`，含 reason，重寄時另含 replacement，理由為「已由 <新 id> 重寄」。 若本機有簽章金鑰，重寄前須用配對公鑰驗過原信。
+
 ```text
 寄件端                         共用 store（git repo 的 mailbox 分支）              收件端
 relay send ──寫入 new/──▶ mailboxes/<收件者>/new/<id>.json ──git push──▶ 遠端

@@ -72,15 +72,19 @@ def sidecar_log(gemini: Path | None = None) -> Path:
     return (gemini or gemini_dir()) / DEFAULT_SIDECAR_LOG
 
 
-def resolve_mail(mail: str, log: Path) -> str:
+def resolve_mail(mail: str, log: Path, *, optional: bool = False) -> str | None:
     """The conversation a mail opened. `mail` is a full id or its short suffix (>= 6 chars)."""
     try:
         rows = _opened_by_relay(log.read_text(encoding='utf-8', errors='replace'))
     except OSError as exc:
+        if optional and isinstance(exc, FileNotFoundError):
+            return None
         raise ArchiveError(f"cannot read the sidecar log {log} ({type(exc).__name__})") from None
     hits = {r['id']: r['conversation_id'] for r in rows
             if r['id'] == mail or (len(mail) >= MIN_SUFFIX and r['id'].endswith(mail))}
     if not hits:
+        if optional:
+            return None
         raise ArchiveError(f"mail {mail!r} opened no conversation according to {log} "
                            f"(needs a mode=new-conversation, status=notified line)")
     if len(hits) > 1:

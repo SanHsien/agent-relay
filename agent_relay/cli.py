@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -184,6 +185,24 @@ def _resolve_session(explicit: str | None) -> str | None:
     return session
 
 
+def _sign_outgoing(cfg, env, original=None):
+    key = signing.settings(cfg, config.home())[0]
+    if key:
+        # Never turn untrusted mailbox contents into a fresh signed task.
+        if original is not None:
+            with tempfile.TemporaryDirectory() as tmp:
+                allowed = Path(tmp) / "allowed_signers"
+                signing.trust(allowed, original["from"], Path(str(key) + ".pub").read_text(encoding="utf-8"))
+                error = signing.verify(original, allowed)
+                if error:
+                    raise StoreError(f"cannot verify original message: {error}")
+        env = signing.sign(env, key)
+    elif env.get("dispatch"):
+        print("warning: no signing key (run `relay keygen`); receivers that require signatures will refuse this task",
+              file=sys.stderr)
+    return env
+
+
 def _deliver_envelope(
     args,
     cfg: dict,
@@ -230,12 +249,7 @@ def _deliver_envelope(
         sender_session=session,
         model=model,
     )
-    key = signing.settings(cfg, config.home())[0]
-    if key:
-        env = signing.sign(env, key)
-    elif env.get("dispatch"):
-        print("warning: no signing key (run `relay keygen`); receivers that require signatures will refuse this task",
-              file=sys.stderr)
+    env = _sign_outgoing(cfg, env)
     path = store.deliver(env)
     if override_verdict and override_verdict.get("override"):
         _record_override(env, override_reason)
@@ -524,6 +538,101 @@ def cmd_ack(args, cfg) -> int:
     path = Store(cfg["store"]).ack(agent, args.id)
     _sync(args, cfg, f"relay: {agent} ack {args.id}")
     _out(args, {"id": args.id, "path": str(path)}, f"acked {args.id}")
+    return 0
+
+
+def _outgoing(store, sender, mail_id):
+    boxes = store.root / "mailboxes"
+    matches = []
+    for box in boxes.iterdir() if boxes.is_dir() else ():
+        if box.is_dir() and envelope.safe_name(box.name):
+            hit = store.find(box.name, mail_id)
+            if hit:
+                matches.append((box.name, *hit))
+    if not matches:
+        raise StoreError(f"message {mail_id} not found")
+    if len(matches) != 1:
+        raise StoreError(f"ambiguous message {mail_id}")
+    agent, state, path = matches[0]
+    if state == "done":
+        raise StoreError(f"message {mail_id} already closed")
+    env = envelope.loads(path.read_text(encoding="utf-8"))
+    if (env["from"], env["to"], env["id"]) != (sender, agent, mail_id):
+        raise StoreError(f"not outgoing mail from {sender}: {mail_id}")
+    return env, path
+
+
+def _replacement(args, cfg, old):
+    args.to = old["to"] if args.to is None else args.to
+    args.project = old.get("project")
+    args.ref = [*old.get("refs", []), f"resend-of:{old['id']}"]
+    if _send_allowlist(args, cfg, old["kind"]) is None:
+        return None
+    model = old.get("model") if args.model is None else args.model
+    if model is not None and not dispatcher.MODEL_RE.fullmatch(model):
+        raise StoreError(f"invalid model id: {model!r}")
+    dispatch = old.get("dispatch")
+    if dispatch and args.model is not None:
+        dispatch = {**dispatch, "model": model}
+    env = envelope.build(
+        sender=old["from"], to=args.to, kind=old["kind"], subject=old["subject"],
+        body=old["body"], project=args.project, refs=args.ref, model=model,
+        priority=old.get("priority", "normal"), thread=old.get("thread"),
+        reply_to=old.get("reply_to"), dispatch=dispatch, question=old.get("question"),
+        result=old.get("result"),
+    )
+    return _sign_outgoing(cfg, env, old)
+
+
+def cmd_cancel(args, cfg) -> int:
+    store = Store(cfg["store"])
+    if not args.no_sync:
+        gitsync.pull(store.root)
+    old, source = _outgoing(store, _agent(args, cfg), args.id)
+    record = {"id": args.id, "reason": args.reason}
+    new = None
+    if args.cmd == "resend":
+        new = _replacement(args, cfg, old)
+        if new is None:
+            return 10
+        record.update(replacement=new["id"], reason=f"已由 {new['id']} 重寄")
+
+    if old["to"] == "antigravity" and antigravity_send.NEW_SESSION_REF in old.get("refs", []):
+        log = antigravity_archive.sidecar_log(antigravity_archive.gemini_dir())
+        conversation = antigravity_archive.resolve_mail(args.id, log, optional=True)
+        if conversation:
+            antigravity_archive.archive(conversation)
+            record["conversation"] = conversation
+
+    # Move the exact open file. A competing ack must not count as our cancellation.
+    done = store.box(old["to"], "done") / source.name
+    audit = store.root / "audit" / "cancellations" / source.name
+    done.parent.mkdir(parents=True, exist_ok=True)
+    audit.parent.mkdir(parents=True, exist_ok=True)
+    source.rename(done)
+    try:
+        with tempfile.TemporaryDirectory(dir=audit.parent, prefix=".tmp-") as tmp:
+            pending = Path(tmp) / ".tmp-record"
+            pending.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+            pending.rename(audit)
+        if new:
+            try:
+                store.deliver(new)
+            except Exception:
+                audit.unlink()
+                raise
+    except Exception:
+        done.rename(source)
+        raise
+    message = f"cancelled {args.id}"
+    if new:
+        message += f", resent {new['id']} -> {new['to']}"
+    try:
+        _sync(args, cfg, f"relay: {message}")
+    except gitsync.SyncError as exc:
+        _out(args, {**record, "queued": True, "error": str(exc)}, f"{message} locally, run sync ({exc})")
+        return 3
+    _out(args, record, message)
     return 0
 
 
@@ -848,6 +957,17 @@ def parser() -> argparse.ArgumentParser:
         s.add_argument("--agent")
         s.set_defaults(func=func)
 
+    for name, helptext in (("cancel", "close outgoing mail and archive its Antigravity conversation"),
+                           ("resend", "replace open outgoing mail and archive its old conversation")):
+        s = sub.add_parser(name, help=helptext, description=helptext)
+        s.add_argument("id", metavar="mail-id", help="full original message ID")
+        s.set_defaults(func=cmd_cancel, reason="", allow_unlisted_project=None)
+        if name == "cancel":
+            s.add_argument("--reason", help="reason saved in the shared cancellation record")
+        else:
+            s.add_argument("--model", metavar="ID", help="override the original model")
+            s.add_argument("--to", metavar="AGENT", help="override the original recipient")
+
     s = sub.add_parser("accept", help="fetch a worker's pushed branch, verify it here and merge (SPEC section 14)")
     s.add_argument("id", help="the dispatch reply (kind=result) in your mailbox")
     s.add_argument("--repo", required=True, help="your clone of the repo to merge into")
@@ -943,6 +1063,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args, cfg)
     except (StoreError, envelope.EnvelopeError, gitsync.SyncError, dispatcher.DispatchError,
-            signing.SigningError, relay_gc.GcError, accepter.AcceptError, OSError) as exc:
+            antigravity_archive.ArchiveError, signing.SigningError, relay_gc.GcError, accepter.AcceptError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

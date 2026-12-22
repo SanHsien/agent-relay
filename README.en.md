@@ -28,10 +28,14 @@ python -m agent_relay send --to hermes --kind task --subject "Run test suite" --
 python -m agent_relay inbox
 python -m agent_relay read <id>
 python -m agent_relay ack <id>
+python -m agent_relay cancel <mail-id> --reason "reassigned"
+python -m agent_relay resend <mail-id> --model example-model --to codex
 
 # Poll and ring doorbells every 5 minutes (Windows Task Scheduler)
 python -m agent_relay poller install --every 5
 ```
+
+Senders can cancel or resend their own new/ or cur/ mail by full ID. Archive the matching Antigravity new conversation in the local log first, then move the original to done/ without changing its signature. Missing or closed mail and archive failures return nonzero. Resend preserves content, appends `resend-of:<id>` to refs and allows recipient and model overrides. Store reason in `audit/cancellations/<id>.json`. Resends also record replacement and use the reason “已由 <new id> 重寄”. When a signing key is configured, resend first verifies the original with its matching public key.
 
 Automatic hand-over for new sessions (no manual context pasting):
 

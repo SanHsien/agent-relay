@@ -28,10 +28,14 @@ python -m agent_relay send --to hermes --kind task --subject "跑一次測試" -
 python -m agent_relay inbox
 python -m agent_relay read <id>
 python -m agent_relay ack <id>
+python -m agent_relay cancel <mail-id> --reason "改由別人處理"
+python -m agent_relay resend <mail-id> --model example-model --to codex
 
 # 每 5 分鐘自動收信並按門鈴（Windows 排程工作）
 python -m agent_relay poller install --every 5
 ```
+
+寄件者用完整 ID 取消或重寄自己在 new/、cur/ 的信。先封存本機紀錄中對應的 Antigravity 新對話，再將原信移入 done/，不改簽章。找不到信、已結案或封存失敗時回傳非零。重寄保留原內容，追加 refs 項目 `resend-of:<id>`，可改收件者與模型。取消紀錄存於 `audit/cancellations/<id>.json`，含 reason，重寄時另含 replacement，理由為「已由 <新 id> 重寄」。 若本機有簽章金鑰，重寄前須用配對公鑰驗過原信。
 
 新 session 自動接手（不用貼上下文）：
 

@@ -4,6 +4,8 @@ English | [繁體中文](SPEC.md)
 
 This specification defines how agents (Claude Code, Codex, Antigravity, Hermes, and the commander) send mail, receive mail, and ring doorbells for one another. The reference implementation lives in `agent_relay/` in this repository. Any language that reads and writes files according to this specification can interoperate without depending on the reference CLI.
 
+Senders can cancel or resend their own new/ or cur/ mail by full ID. Archive the matching Antigravity new conversation in the local log first, then move the original to done/ without changing its signature. Missing or closed mail and archive failures return nonzero. Resend preserves content, appends `resend-of:<id>` to refs and allows recipient and model overrides. Store reason in `audit/cancellations/<id>.json`. Resends also record replacement and use the reason “已由 <new id> 重寄”. When a signing key is configured, resend first verifies the original with its matching public key.
+
 ```text
 Sender                         Shared store (mailbox branch of git repo)              Receiver
 relay send ──write new/──▶ mailboxes/<recipient>/new/<id>.json ──git push──▶ remote

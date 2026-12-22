@@ -4,6 +4,8 @@
 > 現況段的數字是 2026-10-29 依 `main` `a92207cb5833` 查的快照，開工前先重查 GitHub。
 
 ## 現況
+2026-12-22 寄件者可用 `cancel` 取消或 `resend` 重寄未結案信件，並封存對應的 Antigravity 新對話。
+
 決策問答 T-20261114-05 的選項代號驗證、整批回答預檢與已結案保護已提交為 `88addb6`；依整合者沙盒外驗收回報，Python 3.14 與 3.11 各 481 tests OK、doc parity PASS、links 0 broken、mutation 21/21 killed。第二輪小修補上單行 note、Unicode `Cf` 代號拒絕與兩項 mutation 回歸；驗證範圍見 [修正證據](docs/evidence/2026-11-14-question-fixes.md)。協定與操作流程見 `SPEC.md` 第 1 節。
 2026-11-20 store 同步鎖卡 5 分鐘已修：Windows 上等待者 `read_text` 鎖檔的瞬間，持有者的 `unlink` 會 WinError 32，`gitsync._release` 吞掉例外後鎖檔留著；`read` 的 pull 留下鎖，接著自己的 sync 等自己 `LOCK_WAIT_S`（300 s）。現在 `_release` 遇 `PermissionError` 重試最多 5 秒，`_acquire` 把寫著自己 pid 的鎖當殘留處理；回歸測試在 `tests/test_locks.py` `SyncLockTests`。
 2026-11-21 門鈴與閘門補強（依 ai-inbox `docs/always-on-relay-gap-check.md` §4 與 `docs/ccc-mcp-architecture-review.md` §5 逐項對照程式後實作）：門鈴 `min_priority` 門檻（R1）、同一輪多封合併摘要（R2，toast 預設合併、command 要明寫 `batch`）、失敗門鈴補響有上限與退避（R4，要明寫 `retries` 才開，狀態檔壞掉時整輪不響）、驗證指令跑 0 個測試回 `unverified`（不是 `ok`）；規則見 `SPEC.md` 第 4、11 節。R3、R5–R9 列在中期。
