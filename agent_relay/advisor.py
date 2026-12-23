@@ -60,9 +60,11 @@ class Quota:
     source: str = "unknown"
     five_hour_limit: float = FIVE_HOUR_LIMIT
     weekly_limit: float = WEEKLY_LIMIT
+    weekly_hidden: bool = False  # a weekly ceiling is set, but the account reports no weekly window
 
     def blocked(self) -> bool:
-        return ((self.five_hour is not None and self.five_hour >= self.five_hour_limit)
+        return (self.weekly_hidden
+                or (self.five_hour is not None and self.five_hour >= self.five_hour_limit)
                 or (self.weekly is not None and self.weekly >= self.weekly_limit))
 
 
@@ -179,6 +181,8 @@ def codex_quota(command: list[str] | None, now: float | None = None, timeout: fl
     out = Quota("codex", f_used, w_used, source="codex-reset-checker",
                 five_hour_limit=_limit(limits.get("five_hour"), FIVE_HOUR_LIMIT),
                 weekly_limit=_limit(limits.get("weekly"), WEEKLY_LIMIT))
+    # Another plan or account is signed in: its numbers say nothing about the one being protected.
+    out.weekly_hidden = "weekly" in limits and w_used is None
     out.resets_at = _blocking_reset(out, {"five_hour": f_reset, "seven_day": w_reset})
     return out
 

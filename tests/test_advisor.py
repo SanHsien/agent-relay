@@ -97,6 +97,14 @@ class QuotaSourceTests(unittest.TestCase):
         self.assertEqual((q.five_hour, q.weekly, q.resets_at), (91.0, 14.0, 2000000000.0))
         self.assertTrue(q.blocked())
 
+    def test_a_weekly_ceiling_without_a_weekly_window_blocks(self):
+        out = json.dumps({"usage": {"primary_window": {"used_percent": 4, "reset_at": 4000000000},
+                                    "secondary_window": None}})
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout=out)):
+            self.assertTrue(advisor.codex_quota(["c"], limits={"weekly": 80}).blocked())
+            self.assertFalse(advisor.codex_quota(["c"], limits={"five_hour": 70}).blocked())
+            self.assertFalse(advisor.codex_quota(["c"]).blocked())
+
     def test_codex_limits_come_from_the_receivers_settings(self):
         out = json.dumps({"usage": {"primary_window": {"used_percent": 71, "reset_at": 2000000000},
                                     "secondary_window": {"used_percent": 14, "reset_at": 2100000000}}})

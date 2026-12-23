@@ -322,7 +322,7 @@ Routing table (aligned with agent-advisor)            Quota ceiling: skip if 5h 
             "claude_status_file": "C:/Users/<you>/.claude/agentdeck-status.json"}
 ```
 
-`codex_limits` (optional) is for a machine whose Codex account is shared with a person: it replaces both codex ceilings, and a dispatch that names `--run codex` directly is checked too and answered `deferred` at the ceiling. Without it, a runtime named directly is not checked against quota.
+`codex_limits` (optional) is for a machine whose Codex account is shared with a person: it replaces both codex ceilings, and a dispatch that names `--run codex` directly is checked too and answered `deferred` at the ceiling. If `weekly` is set but the account reports no weekly window (another account or plan is signed in), codex counts as at its ceiling. Without it, a runtime named directly is not checked against quota.
 
 Out of scope: account switching via Antigravity-Manager (account mutation is never performed automatically by relay) and local quota lookup for `agy`.
 

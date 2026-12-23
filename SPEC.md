@@ -322,7 +322,7 @@ git 狀態                                  分支、已追蹤但未提交的檔
             "claude_status_file": "C:/Users/<you>/.claude/agentdeck-status.json"}
 ```
 
-`codex_limits`（選用）給和人共用 Codex 帳號的機器：改掉 codex 的兩個門檻，而且派工信直接指定 `--run codex` 時也會檢查，到上限回 `deferred`。沒設時，直接指定的 runtime 不查額度。
+`codex_limits`（選用）給和人共用 Codex 帳號的機器：改掉 codex 的兩個門檻，而且派工信直接指定 `--run codex` 時也會檢查，到上限回 `deferred`。設了 `weekly` 但帳號沒有回報週窗（換過帳號或方案）時，視為到上限。沒設時，直接指定的 runtime 不查額度。
 
 未涵蓋：Antigravity-Manager 的帳號切換（那是帳號設定的變更，不由 relay 自動做）；agy 的額度。
 
