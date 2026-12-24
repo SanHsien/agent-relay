@@ -50,6 +50,9 @@ class SentTests(unittest.TestCase):
         task = self.send()
         self.send(to="commander", sender="hermes", kind="result", reply_to=task, result={"status": "ok"})
         self.assertIn(task, self.rows())
+        self.send(to="commander", sender="codex", kind="result", reply_to=task, result={"status": "ok"})
+        self.send(to="commander", sender="hermes", kind="reply", reply_to=task)
+        self.assertNotIn(task, self.rows())  # a later letter from someone else does not hide the real answer
 
     def test_cancelled_and_old_letters_are_left_out(self) -> None:
         cancelled = self.send()
@@ -64,6 +67,7 @@ class SentTests(unittest.TestCase):
     def test_command_reports_letters_and_questions_for_me(self) -> None:
         task = self.send()
         self.send(to="commander", sender="codex", kind="question")
+        self.store.ack("commander", self.send(to="commander", sender="codex", kind="question"))  # answered: not counted
         (self.home / "config.json").write_text(json.dumps({"agent": "commander", "store": str(self.store.root)}), encoding="utf-8")
         env = {"AGENT_RELAY_HOME": str(self.home), "AGENT_RELAY_STORE": "", "AGENT_RELAY_AGENT": ""}
         outputs = []

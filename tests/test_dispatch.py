@@ -870,6 +870,8 @@ class FinalTextTests(unittest.TestCase):
             log.write_text(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "codex says"}}) + "\n",
                            encoding="utf-8")
             self.assertEqual(dispatch.final_text(log), "codex says")
+            log.write_text("結論" + "x" * 50, encoding="utf-8")
+            self.assertTrue(dispatch.final_text(log, 10).startswith("（前面略去 42 字"))
 
 
 if __name__ == "__main__":

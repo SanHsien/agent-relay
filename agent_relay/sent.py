@@ -34,10 +34,10 @@ def overview(root: str | Path, sender: str, days: int = 14, everything: bool = F
     """
     store = Store(root)
     boxes = store.root / "mailboxes"
-    answered: dict[str, dict] = {}
+    answered: dict[tuple[str, str], dict] = {}
     for _, env in store.list(sender, STATES):
         if env["kind"] in ANSWERS and env.get("reply_to"):
-            answered[env["reply_to"]] = env  # oldest first, so the latest answer wins
+            answered[env["reply_to"], env["from"]] = env  # oldest first, so the latest answer wins
     cancelled = _cancelled(store)
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     rows = []
@@ -47,9 +47,7 @@ def overview(root: str | Path, sender: str, days: int = 14, everything: bool = F
         for state, env in store.list(box.name, STATES):
             if env["from"] != sender or _older(env, cutoff):
                 continue
-            reply = answered.get(env["id"])
-            if reply is not None and reply["from"] != env["to"]:
-                reply = None  # only the receiver can answer its own letter
+            reply = answered.get((env["id"], env["to"]))  # only the receiver can answer its own letter
             if env["id"] in cancelled:
                 settled = True
             elif env["kind"] in EXPECTS_ANSWER:

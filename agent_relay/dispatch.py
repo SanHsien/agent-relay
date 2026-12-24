@@ -732,8 +732,18 @@ def run(argv: list[str], cwd: Path, log_file: Path, timeout_s: int, stdin_text: 
     return ("ok" if code == 0 else "failed"), code
 
 
+PLAN_TEXT_LIMIT = 20000  # a plan-mode answer is the whole product; a build's is only a summary of its commit
+
+
+def _tail(text: str, limit: int) -> str:
+    return text if len(text) <= limit else f"（前面略去 {len(text) - limit} 字，全文在收件端 log）\n{text[-limit:]}"
+
+
 def final_text(log_file: Path, limit: int = 4000) -> str:
-    """The worker's last message: the `result` field of claude/codex JSON output, else the log tail."""
+    """The worker's last message: the `result` field of claude/codex JSON output, else the log tail.
+
+    A text over `limit` keeps its end and says how much was cut.
+    """
     try:
         text = log_file.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -749,11 +759,11 @@ def final_text(log_file: Path, limit: int = 4000) -> str:
         if not isinstance(event, dict):
             continue
         if isinstance(event.get("result"), str):
-            return event["result"][-limit:]
+            return _tail(event["result"], limit)
         item = event.get("item")
         if isinstance(item, dict) and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
-            return item["text"][-limit:]
-    return text[-limit:]
+            return _tail(item["text"], limit)
+    return _tail(text, limit)
 
 
 # For git runs inside a worktree the worker could edit: no hooks, no fsmonitor,
@@ -1385,7 +1395,7 @@ def dispatch(env_id: str, agent: str, cfg: dict, sync: bool = True, force: bool 
                       log=str(run_dir / "output.log"))
         if commit.startswith("committed:"):
             report["commit_sha"] = _git(worktree, "rev-parse", "HEAD").strip()
-        worker_text = final_text(run_dir / "output.log")
+        worker_text = final_text(run_dir / "output.log", PLAN_TEXT_LIMIT) if plan else final_text(run_dir / "output.log")
         suspect = bool(FAKE_TOOL_RE.search(worker_text))
         if suspect:
             report["warnings"] = ["fake-tool-calls"]

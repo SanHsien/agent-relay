@@ -102,28 +102,38 @@ def spec_for(meeting: dict, member: dict) -> dict:
 
 
 def answers(meeting: dict, cfg: dict, round_no: int = -1) -> dict[str, dict]:
-    """{member name: {status, text, mail}} for the members of one round; no reply yet is `waiting`."""
+    """{member name: {status, text, mail}} for the members of one round; no reply yet is `waiting`.
+
+    A letter can have several replies (a re-run after `deferred` or `interrupted`, or a forged one): the
+    newest one that passes the signature check counts. A letter that was never sent is `unsent`.
+    """
     if not meeting["rounds"]:
         return {}
     letters = meeting["rounds"][round_no]
-    replies = {}
+    replies: dict[str, list[dict]] = {}
     for _, env in Store(cfg["store"]).list(meeting["from"], STATES):
         if env["kind"] == "result" and env["from"] == meeting["to"] and env.get("reply_to"):
-            replies.setdefault(env["reply_to"], env)
+            replies.setdefault(env["reply_to"], []).append(env)
+    signed = (cfg.get("accept") or {}).get("require_signature", True)
+    trusted = signing.settings(cfg, config.home())[1] if signed else None
     out = {}
     for name, mail_id in letters.items():  # not meeting["members"]: some may have dropped out earlier
-        env = replies.get(mail_id)
-        if env is None:
-            out[name] = {"status": "waiting", "text": "", "mail": None}
+        problem = None
+        for env in reversed(replies.get(mail_id, [])):  # newest first
+            problem = signing.verify(env, trusted) if signed else None
+            if not problem:
+                break
+        else:
+            status = "unsent" if mail_id is None else "unverified" if problem else "waiting"
+            text = f"reply failed the signature check: {problem}" if problem else ""
+            out[name] = {"status": status, "text": text, "mail": None}
             continue
         status = (env.get("result") or {}).get("status", "unknown")
         text = env["body"]
         if ANSWER_HEAD in text:
-            text = text.split(ANSWER_HEAD, 1)[1].rpartition(ANSWER_TAIL)[0] or text.split(ANSWER_HEAD, 1)[1]
-        if (cfg.get("accept") or {}).get("require_signature", True):
-            problem = signing.verify(env, signing.settings(cfg, config.home())[1])
-            if problem:
-                status, text = "unverified", f"reply failed the signature check: {problem}"
+            text = text.split(ANSWER_HEAD, 1)[1]
+            before, tail, _ = text.rpartition(ANSWER_TAIL)
+            text = before if tail else text  # an empty answer stays empty
         out[name] = {"status": status, "text": text.strip(), "mail": env["id"]}
     return out
 
@@ -162,6 +172,24 @@ def review_body(meeting: dict, member: dict, usable: dict[str, dict]) -> str:
               "2. 你改變了什麼看法、為什麼；沒改也要說\n3. 最後結論（一句話）\n4. 還沒有共識、需要指揮者決定的點\n")
 
 
+def start_round(meeting: dict, letters: list[tuple[dict, str]]) -> None:
+    """Record the whole round before its first letter goes out, so a send cut short can be finished later."""
+    meeting["rounds"].append({member["name"]: None for member, _ in letters})
+    meeting["pending"] = {member["name"]: body for member, body in letters}
+    save(meeting)
+
+
+def unsent(meeting: dict) -> list[tuple[dict, str]]:
+    pending = meeting.get("pending") or {}
+    return [(m, pending[m["name"]]) for m in meeting["members"] if m["name"] in pending]
+
+
+def mark_sent(meeting: dict, member: dict, mail_id: str) -> None:
+    meeting["rounds"][-1][member["name"]] = mail_id
+    del meeting["pending"][member["name"]]
+    save(meeting)
+
+
 def plan_round(meeting: dict, cfg: dict, skip_missing: bool = False) -> list[tuple[dict, str]]:
     """The (member, letter body) pairs of the next round."""
     if meeting["status"] != "open":
@@ -192,7 +220,7 @@ def close(meeting: dict, cfg: dict, decision: str, skip_missing: bool = False) -
         raise MeetError(f"meeting {meeting['id']} is already closed")
     if not decision.strip():
         raise MeetError("closing needs a decision: --decision")
-    waiting = [name for name, a in answers(meeting, cfg).items() if a["status"] == "waiting"]
+    waiting = [name for name, a in answers(meeting, cfg).items() if a["status"] in ("waiting", "unsent")]
     if waiting and not skip_missing:
         raise MeetError(f"still waiting for {', '.join(waiting)} (--skip-missing closes without them)")
     meeting.update(status="closed", decision=decision.strip(), closed_at=_now())
@@ -200,8 +228,8 @@ def close(meeting: dict, cfg: dict, decision: str, skip_missing: bool = False) -
     _write(path, minutes(meeting, cfg))
     save(meeting)
     store = Store(cfg["store"])
-    for number in range(len(meeting["rounds"])):
-        for answer in answers(meeting, cfg, number).values():
-            if answer["mail"]:
-                store.ack(meeting["from"], answer["mail"])
+    letters = {mail_id for letters in meeting["rounds"] for mail_id in letters.values() if mail_id}
+    for _, env in store.list(meeting["from"]):
+        if env["kind"] == "result" and env["from"] == meeting["to"] and env.get("reply_to") in letters:
+            store.ack(meeting["from"], env["id"])
     return path

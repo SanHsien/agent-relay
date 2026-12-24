@@ -327,19 +327,19 @@ def cmd_sent(args, cfg) -> int:
 
 
 def _send_round(args, cfg, meeting: dict, letters: list[tuple[dict, str]]) -> int:
-    """Send one plan-mode task per member; the meeting file is saved after each, so a crash loses no letter."""
+    """Send one plan-mode task per member; `meet next` finishes a round that was cut short."""
     if not args.no_sync:
         gitsync.pull(Path(cfg["store"]))
-    number = len(meeting["rounds"]) + 1
-    meeting["rounds"].append({})
+    if not meeting.get("pending"):
+        meet.start_round(meeting, letters)
+    number = len(meeting["rounds"])
     for member, body in letters:
         _, env, _ = _deliver_envelope(
             args, cfg, sender=meeting["from"], to=meeting["to"], kind="task", body=body,
             subject=f"會議 {meeting['id'][-6:]} 第 {number} 輪（{member['name']}）：{meeting['subject']}"[:200],
             thread=meeting["id"], refs=[f"meeting:{meeting['id']}"], dispatch=meet.spec_for(meeting, member),
             session=_resolve_session(None), model=member.get("model"), pull_first=False)
-        meeting["rounds"][-1][member["name"]] = env["id"]
-        meet.save(meeting)
+        meet.mark_sent(meeting, member, env["id"])
     data = {"id": meeting["id"], "round": number, "letters": meeting["rounds"][-1]}
     text = f"meeting {meeting['id']} round {number}: sent to {', '.join(meeting['rounds'][-1])}"
     try:
@@ -374,10 +374,17 @@ def cmd_meet(args, cfg) -> int:
         _out(args, {**meeting, "answers": rounds}, meet.minutes(meeting, cfg))
         return 0
     if args.action == "next":
+        if meeting["status"] == "open" and meet.unsent(meeting):
+            return _send_round(args, cfg, meeting, meet.unsent(meeting))
         return _send_round(args, cfg, meeting, meet.plan_round(meeting, cfg, args.skip_missing))
     path = meet.close(meeting, cfg, args.decision or "", args.skip_missing)
-    _out(args, {"id": meeting["id"], "status": "closed", "minutes": str(path)}, f"closed {meeting['id']}; minutes: {path}")
-    _sync(args, cfg, f"relay: meeting {meeting['id']} closed")
+    data, text = {"id": meeting["id"], "status": "closed", "minutes": str(path)}, f"closed {meeting['id']}; minutes: {path}"
+    try:
+        _sync(args, cfg, f"relay: meeting {meeting['id']} closed")
+    except gitsync.SyncError as exc:
+        _out(args, {**data, "queued": True, "error": str(exc)}, f"{text}\nnot pushed yet ({exc}); run `sync` later")
+        return 3
+    _out(args, data, text)
     return 0
 
 

@@ -104,6 +104,50 @@ class MeetTests(unittest.TestCase):
         self.assertEqual(states["codex"]["status"], "unverified")
         self.assertNotIn("沒簽章", states["codex"]["text"])
 
+    def test_newest_trusted_reply_counts(self) -> None:
+        sent = self.open()
+        mail = sent["letters"]["claude"]
+        for text, status in (("額度用完", "deferred"), ("重跑成功", "ok"), ("偽造", "ok")):
+            self.answer(mail, text, status)
+        self.config(require_signature=True)
+        forged = lambda env, _: "bad signature" if "偽造" in env["body"] else None
+        with patch("agent_relay.meet.signing.verify", side_effect=forged):
+            state = json.loads(self.run_cli("show", sent["id"])[1])["answers"][0]["claude"]
+        self.assertEqual((state["status"], state["text"]), ("ok", "重跑成功"))
+
+    def test_empty_answer_is_not_an_opinion(self) -> None:
+        sent = self.open()
+        self.answer(sent["letters"]["claude"], "")
+        self.answer(sent["letters"]["codex"], "乙")
+        code, _, err = self.run_cli("next", sent["id"])
+        self.assertEqual(code, 2)
+        self.assertIn("fewer than 2", err)
+
+    def test_a_round_cut_short_is_finished_by_next(self) -> None:
+        real, calls = cli._deliver_envelope, []
+
+        def flaky(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 2:
+                raise OSError("disk")
+            return real(*args, **kwargs)
+
+        with patch("agent_relay.cli._deliver_envelope", side_effect=flaky):
+            code, _, _ = self.run_cli("open", "--subject", "s", "--body", "b", "--with", "claude,codex,agy", "--repo", "r")
+        self.assertEqual(code, 2)
+        meeting = json.loads(next((self.home / "meetings").glob("*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(self.run_cli("close", meeting["id"], "--decision", "x")[0], 2)  # two members never got a letter
+        code, out, _ = self.run_cli("next", meeting["id"])
+        self.assertEqual((code, json.loads(out)["round"]), (0, 1))
+        self.assertEqual(len(self.tasks()), 3)
+        self.assertNotIn(None, json.loads(out)["letters"].values())
+
+    def test_close_reports_a_failed_push_as_queued(self) -> None:
+        sent = self.open()
+        with patch("agent_relay.cli._sync", side_effect=cli.gitsync.SyncError("offline")):
+            code, out, _ = self.run_cli("close", sent["id"], "--decision", "x", "--skip-missing")
+        self.assertEqual((code, json.loads(out)["queued"]), (3, True))
+
     def test_close_needs_a_decision_and_writes_minutes_once(self) -> None:
         sent = self.open()
         self.answer(sent["letters"]["claude"], "甲")
