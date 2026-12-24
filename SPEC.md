@@ -304,7 +304,7 @@ git 狀態                                  分支、已追蹤但未提交的檔
 
 - `auto` 不可再寫 `model`／`effort`（那是某個 runtime 專用的 id，收件端會一起決定）。
 - 先做寄件者、repo、範圍的政策檢查，再查額度：沒授權的寄件者拿到 `refused`，不會看到本機額度。`dispatch.runtimes` 裡沒有能跑這種任務的 runtime（例如 build 模式只允許 agy）也是 `refused`。
-- 全部被額度擋下 → 不執行，回 `status: deferred`，寫明最早的重置時間。額度檔或 checker 輸出格式不對時當成「未知（可用）」，並在分派理由註明「讀取失敗」。
+- 全部被額度擋下 → 不執行，回 `status: deferred`，寫明最早的重置時間。額度檔或 checker 讀取失敗時，沒設保留額度（`codex_limits`）的 runtime 當成「未知（可用）」，並在分派理由註明「讀取失敗」；設了 `codex_limits` 的 codex 則視為「額度未知」並跳過，不猜重置時間。
 - 關鍵字比對：英文用詞邊界，路徑、檔名、`code` 片段不算；有難度關鍵字時，機械性關鍵字不會把它降級。
 - 回信附「分派（runtime auto）」段：複雜度依據、被跳過的 runtime 與原因、選中的路由。
 - **斷線續跑**：工人失敗時看 log 結尾——
@@ -322,7 +322,7 @@ git 狀態                                  分支、已追蹤但未提交的檔
             "claude_status_file": "C:/Users/<you>/.claude/agentdeck-status.json"}
 ```
 
-`codex_limits`（選用）給和人共用 Codex 帳號的機器：改掉 codex 的兩個門檻，而且派工信直接指定 `--run codex` 時也會檢查，到上限回 `deferred`。設了 `weekly` 但帳號沒有回報週窗（換過帳號或方案）時，視為到上限。沒設時，直接指定的 runtime 不查額度。
+`codex_limits`（選用）給和人共用 Codex 帳號的機器：改掉 codex 的兩個門檻，而且派工信直接指定 `--run codex` 時也會檢查，到上限回 `deferred`。設了門檻卻查不到用量（查詢工具不存在、逾時、執行失敗、輸出無效，或帳號沒有回報該時間窗）時，狀態是「額度未知」，一律暫緩，回信寫明原因，不猜重置時間。沒設時，直接指定的 runtime 不查額度。
 
 未涵蓋：Antigravity-Manager 的帳號切換（那是帳號設定的變更，不由 relay 自動做）；agy 的額度。
 

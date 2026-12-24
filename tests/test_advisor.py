@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -219,6 +220,14 @@ class DispatchAutoTests(unittest.TestCase):
         report, seen = self.run_with(env, spent, [])
         self.assertEqual((report["status"], seen), ("deferred", []))
 
+    def test_naming_codex_is_deferred_when_its_reserved_share_cannot_be_checked(self):
+        unknown = {"codex": Quota("codex", source="讀取失敗", unverified=True)}
+        env = self.send("重構鎖的競態", runtime="codex")
+        self.cfg["advisor"] = {"codex_limits": {"five_hour": 70}}
+        report, seen = self.run_with(env, unknown, [])
+        self.assertEqual((report["status"], seen), ("deferred", []))
+        self.assertIn("額度未知", self.reply(env)["body"])
+
     def test_rate_limit_switches_to_fallback(self):
         env = self.send("重構鎖的競態")
         report, seen = self.run_with(env, FREE, ["print('Error: 429 Too Many Requests'); raise SystemExit(1)", "pass"])
@@ -364,6 +373,38 @@ class QuotaRobustnessTests(unittest.TestCase):
         quotas = {**FREE, "codex": Quota("codex", source="讀取失敗")}
         d = advisor.decide("重構鎖的競態", "", None, "build", {**quotas, "claude": Quota("claude", 99, 1)}, ALL)
         self.assertTrue(any("codex 額度讀取失敗" in r for r in d.reasons))
+
+    def test_reserved_codex_is_blocked_when_usage_cannot_be_read(self):
+        limits = {"five_hour": 70, "weekly": 80}
+        failures = {
+            "checker missing": {"side_effect": FileNotFoundError()},
+            "checker timed out": {"side_effect": subprocess.TimeoutExpired("c", 30)},
+            "checker failed": {"return_value": mock.Mock(returncode=1, stdout="")},
+            "invalid JSON": {"return_value": mock.Mock(returncode=0, stdout="not json")},
+            "wrong shape": {"return_value": mock.Mock(returncode=0, stdout="[]")},
+            "empty windows": {"return_value": mock.Mock(returncode=0, stdout='{"usage":{}}')},
+        }
+        for name, behaviour in failures.items():
+            with self.subTest(name), mock.patch("subprocess.run", **behaviour):
+                quota = advisor.codex_quota(["c"], limits=limits)
+                self.assertTrue(quota.blocked())
+                self.assertEqual(quota.state(), "額度未知")
+                self.assertIsNone(quota.resets_at)
+                self.assertFalse(advisor.codex_quota(["c"]).blocked())  # nothing reserved
+        self.assertTrue(advisor.codex_quota(None, limits=limits).blocked())  # no checker configured
+
+    def test_auto_skips_reserved_codex_with_unknown_usage(self):
+        unknown = Quota("codex", source="讀取失敗", unverified=True)
+        d = advisor.decide("重構鎖的競態", "", None, "build", {"claude": Quota("claude", 99, 1), "codex": unknown}, ALL)
+        self.assertIsNone(d.runtime)
+        self.assertIsNone(d.wait_until)
+        self.assertTrue(any("codex 額度未知" in r for r in d.reasons))
+        self.assertFalse(any("當作可用" in r for r in d.reasons))
+
+    def test_states_are_distinct(self):
+        self.assertEqual(Quota("codex", 10, 10).state(), "可用")
+        self.assertEqual(Quota("codex", 99, 10).state(), "已達上限")
+        self.assertEqual(Quota("codex").state(), "額度未知")
 
     def test_codex_passed_reset_is_empty(self):
         out = json.dumps({"usage": {"primary_window": {"used_percent": 95, "reset_at": 1.0}}})

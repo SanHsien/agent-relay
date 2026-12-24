@@ -60,12 +60,21 @@ class Quota:
     source: str = "unknown"
     five_hour_limit: float = FIVE_HOUR_LIMIT
     weekly_limit: float = WEEKLY_LIMIT
-    weekly_hidden: bool = False  # a weekly ceiling is set, but the account reports no weekly window
+    unverified: bool = False  # a ceiling is set, but the usage it guards could not be read
+
+    def limited(self) -> bool:
+        return ((self.five_hour is not None and self.five_hour >= self.five_hour_limit)
+                or (self.weekly is not None and self.weekly >= self.weekly_limit))
 
     def blocked(self) -> bool:
-        return (self.weekly_hidden
-                or (self.five_hour is not None and self.five_hour >= self.five_hour_limit)
-                or (self.weekly is not None and self.weekly >= self.weekly_limit))
+        return self.unverified or self.limited()
+
+    def state(self) -> str:
+        if self.limited():
+            return "已達上限"
+        if self.unverified or (self.five_hour is None and self.weekly is None):
+            return "額度未知"
+        return "可用"
 
 
 @dataclass
@@ -161,9 +170,14 @@ def _limit(value, default: float) -> float:
 
 def codex_quota(command: list[str] | None, now: float | None = None, timeout: float = 30,
                 limits: dict | None = None) -> Quota:
-    """codex-reset-checker --json: usage.primary_window (5h) and secondary_window (weekly)."""
+    """codex-reset-checker --json: usage.primary_window (5h) and secondary_window (weekly).
+
+    With a ceiling configured, usage that cannot be read blocks codex: the owner reserved a share,
+    and a missing, slow or broken checker must not spend it.
+    """
+    limits = _dict(limits)
     if not command:
-        return Quota("codex")
+        return Quota("codex", unverified=bool(limits))
     now = now or time.time()
     try:
         proc = procs.run([*command, "--json"], capture_output=True, text=True, encoding="utf-8",
@@ -172,17 +186,16 @@ def codex_quota(command: list[str] | None, now: float | None = None, timeout: fl
     except (subprocess.SubprocessError, OSError, ValueError):
         data = None
     if data is None or not isinstance(data.get("usage"), dict):
-        return Quota("codex", source="讀取失敗")
+        return Quota("codex", source="讀取失敗", unverified=bool(limits))
     usage = _dict(data.get("usage"))
     primary, secondary = _dict(usage.get("primary_window")), _dict(usage.get("secondary_window"))
     f_used, f_reset = _window(_num(primary.get("used_percent")), _num(primary.get("reset_at")), now)
     w_used, w_reset = _window(_num(secondary.get("used_percent")), _num(secondary.get("reset_at")), now)
-    limits = _dict(limits)
     out = Quota("codex", f_used, w_used, source="codex-reset-checker",
                 five_hour_limit=_limit(limits.get("five_hour"), FIVE_HOUR_LIMIT),
                 weekly_limit=_limit(limits.get("weekly"), WEEKLY_LIMIT))
     # Another plan or account is signed in: its numbers say nothing about the one being protected.
-    out.weekly_hidden = "weekly" in limits and w_used is None
+    out.unverified = ("weekly" in limits and w_used is None) or ("five_hour" in limits and f_used is None)
     out.resets_at = _blocking_reset(out, {"five_hour": f_reset, "seven_day": w_reset})
     return out
 
@@ -231,13 +244,16 @@ def decide(subject: str, body: str, paths: list[str] | None = None, mode: str = 
     picked, fallbacks, waits, noted = None, [], [], set()
     for runtime, model, effort in candidates:
         quota = quotas.get(runtime) or Quota(runtime)
-        if quota.source == "讀取失敗" and f"{runtime}:error" not in noted:
+        if quota.source == "讀取失敗" and not quota.unverified and f"{runtime}:error" not in noted:
             noted.add(f"{runtime}:error")
             reasons.append(f"{runtime} 額度讀取失敗，當作可用")
         if quota.blocked():
             if runtime not in noted:
                 noted.add(runtime)
-                reasons.append(f"{runtime} 額度不足（5 小時 {quota.five_hour}%／週 {quota.weekly}%），跳過")
+                if quota.limited():
+                    reasons.append(f"{runtime} 額度不足（5 小時 {quota.five_hour}%／週 {quota.weekly}%），跳過")
+                else:
+                    reasons.append(f"{runtime} 額度未知（{quota.source}），已設定保留額度，跳過")
                 if quota.resets_at:
                     waits.append(quota.resets_at)
             continue
@@ -246,14 +262,14 @@ def decide(subject: str, body: str, paths: list[str] | None = None, mode: str = 
         else:
             fallbacks.append({"runtime": runtime, "model": model, "effort": effort})
     decision = Decision(level, None, None, None, reasons, fallbacks[:3],
-                        quotas={k: asdict(v) for k, v in quotas.items()})
+                        quotas={k: {**asdict(v), "state": v.state()} for k, v in quotas.items()})
     if picked:
         decision.runtime, decision.model, decision.effort = picked
         decision.reasons.append(f"複雜度 {level} → {picked[0]}{'/' + picked[1] if picked[1] else ''}"
                                 f"{'（effort ' + picked[2] + '）' if picked[2] else ''}")
     else:
         decision.wait_until = min(waits) if waits else None
-        decision.reasons.append("所有可用 runtime 額度都不足，等最早的重置時間再派")
+        decision.reasons.append("所有可用 runtime 額度都不足或無法確認" + ("，等最早的重置時間再派" if waits else ""))
     return decision
 
 
@@ -272,7 +288,7 @@ def handoff_card(decision: Decision, subject: str, body: str, paths: list[str] |
         return "未知" if value is None else f"{value:g}%"
 
     quota_lines = "\n".join(
-        f"- {name}：5 小時 {pct(q.get('five_hour'))}、週 {pct(q.get('weekly'))}（{q.get('source')}）"
+        f"- {name}：5 小時 {pct(q.get('five_hour'))}、週 {pct(q.get('weekly'))}（{q.get('state', '額度未知')}；{q.get('source')}）"
         for name, q in decision.quotas.items())
     return (
         "---\n"
