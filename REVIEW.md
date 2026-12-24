@@ -4,12 +4,12 @@
 
 審查者：Claude、Antigravity、Hermes，以 `meet` 開會（`20261224T130801974Z-2014dc`）各自唯讀審查；指揮者逐項對照程式後才修。
 
-1. **同一封信有多封回信時只採最舊一封**（`meet.py`；Claude、Antigravity）：重跑成功的答案被忽略，未簽章的早期回信能擋掉有效回信。**已修復（commit `@@`，2026-12-24）** — 採最新一封通過驗章的。
-2. **唯讀工人的回報超過 4,000 字時，開頭的結論被無聲切掉**（`dispatch.py` `final_text`；Claude）。**已修復（commit `@@`，2026-12-24）** — plan 模式保留 20,000 字，截斷時標明略去幾字。
-3. **一輪寄到一半失敗，沒寄到的成員無聲消失**（`cli.py` `_send_round`；Claude）。**已修復（commit `@@`，2026-12-24）** — 寄信前先記下整輪，`meet next` 補寄。
-4. **第三者較新的回信蓋掉收件人本人的回信**（`sent.py`；Antigravity）。**已修復（commit `@@`，2026-12-24）** — 以信件與寄件者一起比對。
-5. **空白回報被當成有效意見**（`meet.py`；Antigravity）。**已修復（commit `@@`，2026-12-24）**。
-6. **`meet close` 在 push 失敗時先印成功、再以錯誤結束**（`cli.py`；Antigravity）。**已修復（commit `@@`，2026-12-24）** — 回報 `queued`、結束碼 3。
+1. **同一封信有多封回信時只採最舊一封**（`meet.py`；Claude、Antigravity）：重跑成功的答案被忽略，未簽章的早期回信能擋掉有效回信。**已修復（commit `e296d9a`，2026-12-24）** — 採最新一封通過驗章的。
+2. **唯讀工人的回報超過 4,000 字時，開頭的結論被無聲切掉**（`dispatch.py` `final_text`；Claude）。**已修復（commit `e296d9a`，2026-12-24）** — plan 模式保留 20,000 字，截斷時標明略去幾字。
+3. **一輪寄到一半失敗，沒寄到的成員無聲消失**（`cli.py` `_send_round`；Claude）。**已修復（commit `e296d9a`，2026-12-24）** — 寄信前先記下整輪，`meet next` 補寄。
+4. **第三者較新的回信蓋掉收件人本人的回信**（`sent.py`；Antigravity）。**已修復（commit `e296d9a`，2026-12-24）** — 以信件與寄件者一起比對。
+5. **空白回報被當成有效意見**（`meet.py`；Antigravity）。**已修復（commit `e296d9a`，2026-12-24）**。
+6. **`meet close` 在 push 失敗時先印成功、再以錯誤結束**（`cli.py`；Antigravity）。**已修復（commit `e296d9a`，2026-12-24）** — 回報 `queued`、結束碼 3。
 7. 「`sent` 的待回答題數會計入已結案問題」（Hermes）：**不成立** — `Store.list` 預設只列 `new`、`cur`；已補測試固定此行為。
 
 ## 2026-12-04 — Antigravity unpicked reaper & status 覆核（針對 commit `2e6f889`）
