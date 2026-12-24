@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -109,6 +110,7 @@ class MeetTests(unittest.TestCase):
         mail = sent["letters"]["claude"]
         for text, status in (("額度用完", "deferred"), ("重跑成功", "ok"), ("偽造", "ok")):
             self.answer(mail, text, status)
+            time.sleep(0.03)  # ids order by time; letters of one clock tick would sort at random
         self.config(require_signature=True)
         forged = lambda env, _: "bad signature" if "偽造" in env["body"] else None
         with patch("agent_relay.meet.signing.verify", side_effect=forged):
