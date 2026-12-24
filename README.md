@@ -171,6 +171,14 @@ agent-governance-toolkit（AGT）由環境變數 `AGENT_GOVERNANCE_PATH` 或預�
 python -m unittest discover -s tests -v
 ```
 
+## 參考與致謝
+
+`meet` 與 `sent` 的觀念來自以下分享；只參考做法，沒有複製程式碼。逐項對照見[參考紀錄](docs/reports/2026-12-24-ai-office-and-cairn-references.md)。
+
+- **Kai Lee（iaKai Studio）**〈[我幫 AI 蓋了一間辦公室，讓他們自己開會](https://www.iakaistudio.com/ai-office)〉：會議、結論必填、決議由人拍板，以及誰還沒讀的總覽。
+- **Chichieh Huang（[Cairn.ink](https://github.com/Cairn-ink/cairn-memory)）**：讓不同的 AI 互相審查到有共識，以及漏信的實測經驗。
+- **[OpenAB](https://github.com/openabdev/openab-sb)（openabdev）**：各家 agent 喚醒做法的整理，用來核對本 repo 的設計。
+
 ## 授權
 
 MIT

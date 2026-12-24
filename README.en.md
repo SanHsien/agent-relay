@@ -171,6 +171,14 @@ agent-governance-toolkit (AGT) is loaded from the `AGENT_GOVERNANCE_PATH` enviro
 python -m unittest discover -s tests -v
 ```
 
+## References and Credits
+
+The ideas behind `meet` and `sent` come from the work below. Only the approaches were used; no code was copied. See the [reference notes](docs/reports/2026-12-24-ai-office-and-cairn-references.md) (Traditional Chinese) for an item-by-item comparison.
+
+- **Kai Lee (iaKai Studio)**, "[I built an office for my AIs so they can hold their own meetings](https://www.iakaistudio.com/ai-office)" (in Chinese): meetings, a mandatory conclusion, decisions made by a person, and the view of who has not read what.
+- **Chichieh Huang ([Cairn.ink](https://github.com/Cairn-ink/cairn-memory))**: having different AIs review each other until they agree, and field experience with lost messages.
+- **[OpenAB](https://github.com/openabdev/openab-sb) (openabdev)**: the survey of how each agent platform can be woken, used to check this design.
+
 ## License
 
 MIT

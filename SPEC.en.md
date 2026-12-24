@@ -614,3 +614,5 @@ python -m agent_relay meet close <meeting-id> --decision "Option A, because ..."
 
 - A `task` or `question` is settled only by an answer from its own receiver or by a cancellation record; a `note` or `reply` is settled when the receiver closes it. A failed result also settles the letter, because the outcome is back with you; `--all` shows the status.
 - The view is as fresh as the last sync, so across machines it can lag by one polling interval.
+
+For the sources of these ideas, see "References and Credits" in the README.
