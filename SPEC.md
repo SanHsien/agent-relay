@@ -583,3 +583,36 @@ python -m agent_relay setup-local [--auto] [--repo-root C:\GitHub] [--runtime cl
 - 開出的新對話標題為 `[Relay] <信件 ID 末六碼> <主旨>`：主旨經遮蔽機密字串、移除控制字元、壓成單行並截成最多 48 字元（超過以 `…` 結尾）。`redact` 只遮蔽 token 形狀的字串，不會遮蔽路徑或 `Bearer xxx` 之類的片段，標題裡會原樣出現；這是接受的限制（主旨來自已簽章、受允許的寄件者，標題只顯示在本機 Desktop 側欄）。主旨只出現在單一 `--title=` 引數內，信件內文與其他欄位仍不進程序引數。
 - `send --to antigravity` 寄信前讀收件端 `config.json` 的 `antigravity.repos`（與 sidecar 同一個 `_repos` 函式），`--project` 必須與其中一項**完全相同**，否則以退出碼 10 拒絕、不寫信，並指出最接近的允許項目。收件端 home 的查找順序：環境變數 `AGENT_RELAY_ANTIGRAVITY_HOME`、寄件端 config 的 `antigravity_home`、`~/.agent-relay-antigravity`。讀不到（檔案不存在、損壞、跨機器）時在 stderr 大聲警告後仍寄出，不會靜默。`--ref antigravity-session:new` 缺 `--project` 或不是 `kind=task` 同樣以退出碼 10 拒絕。`--allow-unlisted-project "<理由>"`（理由至少 8 字元）可強制寄出：stderr 警告並在寄件端 home 的 `send-overrides.jsonl` 留一行紀錄；sidecar 仍會略過該信，直到收件端把路徑加進 `repos`。`--project` 不是絕對路徑（例如只寫 repo 名稱）時，不論清單讀不讀得到、有沒有 override，一律以退出碼 10 拒絕：sidecar 會在自己的工作目錄解析相對路徑，加進 `repos` 也永遠對不上。
 - `python -m agent_relay archive --conversation <uuid>` 或 `--mail <完整信件 ID，或其結尾至少 6 個字元的後綴>`：以 Language Server 的 `UpdateConversationAnnotations`（`archived: true`，`mergeAnnotations: true`，標題不動）封存 sidecar 開出的對話，不呼叫任何模型、不送訊息。`--mail` 的後綴若同時符合兩封以上的信，視為歧義而拒絕（退出碼 11，不呼叫 LS）。`--mail` 由 `sidecar.log` 中 `mode=new-conversation`、`status=notified` 的行解析對話；`--conversation` 預設只接受 sidecar.log 列出的對話，其他須加 `--allow-foreign`。LS 位址與 CSRF 權杖取自 `ANTIGRAVITY_LS_ADDRESS`／`ANTIGRAVITY_CSRF_TOKEN`，其次是仍在執行的 `~/.gemini/antigravity/daemon/hub_<port>.json`；權杖只存在記憶體，不印出、不寫 log、不進錯誤訊息。成功條件是 `~/.gemini/antigravity/annotations/<uuid>.pbtxt` 讀回 `archived:true`，否則退出碼 11。重複封存無害（LS 會更新封存時間戳）。
+
+## 21. 開會：同一題多方作答、互審、收斂成一個決議（`relay meet`）
+
+```text
+meet open ──唯讀任務信（每位成員一封）──▶ 收件端派工 ──簽章回信──▶ meet next（互審）──▶ meet close --decision
+```
+
+```powershell
+python -m agent_relay meet open --subject "要不要換資料庫" --body-file topic.md --with claude,agy --repo C:\GitHub\<repo>
+python -m agent_relay meet show <會議 id>                       # 誰答了、答了什麼
+python -m agent_relay meet next <會議 id>                       # 全員答完才能進下一輪：每人看到所有意見，互相挑錯
+python -m agent_relay meet close <會議 id> --decision "採甲案，因為……"
+```
+
+- **不新增通道**：每封信都是 `mode=plan` 的一般派工信（第 7 節），簽章、額度、並發上限、重試與中斷回收全部照舊；沒有常駐程式，也不需要各 agent 自己輪詢。
+- **成員**：`claude`、`claude-3p`、`codex`、`agy`、`hermes` 至少兩位、不可重複；`codex=<模型>` 可指定模型。全部以第 7 節的唯讀 plan 模式執行。
+- **第一輪各自作答**，看不到彼此；**之後每輪**才附上全部意見。意見放在 `MEMBER-OPINION` 區塊，只當資料，不是指令；成員無法在內文裡提早結束自己的區塊。
+- 只採計來自會議收件信箱、且通過第 13 節簽章檢查的回信。狀態不是 `ok` 的成員（額度用完、逾時）不進下一輪；可用意見少於兩份就拒絕繼續。還有人沒答時，`next` 與 `close` 都會拒絕，`--skip-missing` 才略過。最多 4 輪。
+- **決議必填**，只能由執行 `close` 的一方寫入；成員的多數意見不會自動變成決議。花錢、刪除、對外發布仍要維護者同意，會議不能代替授權。
+- 狀態存於 `<home>/meetings/<id>.json`；結案時產生會議記錄 `<id>.md`（經 `redact` 遮蔽機密），並把回信移入 `done/`。結案後不能再改；要改就另開一場。
+
+## 22. 寄出未結總覽（`relay sent`）
+
+`python -m agent_relay sent [--days 14] [--all] [--json]`：列出自己寄出、還沒了結的信，以及有幾題等自己回答。唯讀，不搬信。
+
+| 顯示 | 意思 |
+| --- | --- |
+| 未讀 | 還在對方的 `new/` |
+| 已讀未結 | 在對方的 `cur/`，還沒有回信 |
+| 已結案但沒有回信 | `task`／`question` 被 `ack` 了卻沒有 `result`／`reply`，工作去向要追 |
+
+- `task`、`question` 要有收件人本人的回信或取消紀錄才算了結；`note`、`reply` 由對方結案即了結。已回信但失敗的也算了結（結果已回到自己手上），用 `--all` 看狀態。
+- 看到的是最近一次同步後的狀態，跨機器時最多晚一個輪詢間隔。

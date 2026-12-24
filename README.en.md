@@ -115,6 +115,8 @@ Commander ──send──▶ store/mailboxes/<worker>/new/ ──git push──
 | Unattended mail handling (default worker, auto-accept, auto-ack notes) | `dispatch.default`, `accept.auto` | 18 | — | — |
 | One-command local setup and recovery | `setup-local` | 19 | [Real E2E](docs/evidence/2026-10-21-real-e2e.md) | — |
 | Async structured decision questions | `ask` / `inbox --questions` / `answer` | 1 | — | T-20261114-05 |
+| Agent meetings: independent answers, cross review, one decision | `meet open` / `show` / `next` / `close` | 21 | — | — |
+| Unsettled outgoing mail: who has not read or answered | `sent` | 22 | — | — |
 
 Windows compatibility research (herdr, magpie, opencodex, cortex): [Report](docs/reports/2026-10-20-windows-session-control.md).
 

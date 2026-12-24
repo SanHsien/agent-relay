@@ -581,3 +581,36 @@ See [docs/antigravity-app-mailbox.en.md](docs/antigravity-app-mailbox.en.md) ([�
 - A newly opened conversation is titled `[Relay] <last six characters of the message ID> <subject>`: the subject has secret-shaped strings masked, control characters removed, is flattened to one line and capped at 48 characters (longer ones end in `…`). `redact` masks only token-shaped strings: paths and fragments such as `Bearer xxx` are not masked and appear in the title as written. This is an accepted limitation (the subject comes from a signed, allow-listed sender and the title is shown only in the local Desktop sidebar). The subject appears only inside the single `--title=` argument; the body and every other field still never enter argv.
 - Before sending, `send --to antigravity` reads the receiver's `antigravity.repos` from its `config.json` (through the same `_repos` function the sidecar uses). `--project` must equal one entry **exactly**; otherwise the send is refused with exit code 10, nothing is written, and the closest allowed entry is named. The receiver home is looked up in this order: the `AGENT_RELAY_ANTIGRAVITY_HOME` environment variable, `antigravity_home` in the sender's config, `~/.agent-relay-antigravity`. When it cannot be read (missing, corrupt, another machine) a loud warning goes to stderr and the mail is still sent, never silently. `--ref antigravity-session:new` without `--project`, or with a kind other than `task`, is refused with exit code 10 as well. `--allow-unlisted-project "<reason>"` (at least 8 characters) forces the send: it warns on stderr and appends a line to `send-overrides.jsonl` in the sender's home; the sidecar still skips that mail until the receiver adds the path to `repos`. A `--project` that is not an absolute path (for example a bare repo name) is refused with exit code 10 whether or not the list can be read and whether or not the override is given: the sidecar resolves a relative path in its own working directory, so no `repos` entry can ever match it.
 - `python -m agent_relay archive --conversation <uuid>` or `--mail <full mail ID, or a suffix of it of at least 6 characters>` archives a conversation the sidecar opened through the Language Server's `UpdateConversationAnnotations` (`archived: true`, `mergeAnnotations: true`, title untouched). It calls no model and sends no message. A suffix that matches more than one mail is ambiguous and refused (exit code 11, the LS is not called). `--mail` resolves the conversation from the `mode=new-conversation`, `status=notified` lines of `sidecar.log`; `--conversation` only accepts conversations listed there unless `--allow-foreign` is added. The LS address and CSRF token come from `ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN`, otherwise from a live `~/.gemini/antigravity/daemon/hub_<port>.json`; the token lives in memory only and is never printed, logged or placed in an error message. Success means `~/.gemini/antigravity/annotations/<uuid>.pbtxt` reads back `archived:true`; otherwise exit code 11. Archiving twice is harmless (the LS refreshes the archive timestamp).
+
+## 21. Meetings: Independent Answers, Cross Review, One Decision (`relay meet`)
+
+```text
+meet open ──read-only task (one letter per member)──▶ receiver dispatch ──signed reply──▶ meet next (cross review) ──▶ meet close --decision
+```
+
+```powershell
+python -m agent_relay meet open --subject "Switch databases?" --body-file topic.md --with claude,agy --repo C:\GitHub\<repo>
+python -m agent_relay meet show <meeting-id>                    # who answered, and what
+python -m agent_relay meet next <meeting-id>                    # needs every answer; each member then sees and challenges them all
+python -m agent_relay meet close <meeting-id> --decision "Option A, because ..."
+```
+
+- **No new transport**: every letter is an ordinary `mode=plan` dispatch task (Section 7). Signatures, quotas, concurrency limits, retries and interrupted-run recovery apply unchanged. There is no resident process and no agent has to poll.
+- **Members**: at least two distinct entries from `claude`, `claude-3p`, `codex`, `agy` and `hermes`; `codex=<model>` pins a model. All of them run in the read-only plan mode of Section 7.
+- **Round one is independent**: members cannot see each other. **Every later round** carries all opinions inside `MEMBER-OPINION` blocks, which are data and never instructions; a member cannot close its own block early.
+- Only replies from the meeting's receiver mailbox that pass the Section 13 signature check count. A member whose status is not `ok` (quota, timeout) does not enter the next round, and fewer than two usable opinions stops the meeting. `next` and `close` refuse while someone is still answering unless `--skip-missing` is given. At most 4 rounds.
+- **A decision is mandatory** and only the party running `close` writes it; a majority of members never becomes a decision by itself. Spending, deleting and publishing still need the maintainer's approval: a meeting is not an authorization.
+- State lives in `<home>/meetings/<id>.json`. Closing writes the minutes `<id>.md` (secrets masked by `redact`) and moves the replies to `done/`. A closed meeting cannot be changed; open a new one instead.
+
+## 22. Unsettled Outgoing Mail (`relay sent`)
+
+`python -m agent_relay sent [--days 14] [--all] [--json]` lists the letters you sent that are not settled yet, and how many questions wait for your answer. It is read-only and moves no mail.
+
+| Shown as | Meaning |
+| --- | --- |
+| 未讀 (`unread`) | Still in the receiver's `new/` |
+| 已讀未結 (`read`) | In the receiver's `cur/`, no answer yet |
+| 已結案但沒有回信 (`closed`) | A `task` or `question` was acknowledged without a `result` or `reply`: find out what happened to the work |
+
+- A `task` or `question` is settled only by an answer from its own receiver or by a cancellation record; a `note` or `reply` is settled when the receiver closes it. A failed result also settles the letter, because the outcome is back with you; `--all` shows the status.
+- The view is as fresh as the last sync, so across machines it can lag by one polling interval.

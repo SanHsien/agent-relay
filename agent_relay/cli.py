@@ -15,7 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import __version__, advisor, config, doorbell, envelope, gitsync, locks, poller, signing
+from . import __version__, advisor, config, doorbell, envelope, gitsync, locks, meet, poller, sent, signing
 from . import context as handover
 from . import gc as relay_gc
 from . import status as relay_status
@@ -313,6 +313,71 @@ def cmd_send(args, cfg) -> int:
              f"queued {env['id']} locally, not pushed yet ({exc}); run `sync` later, do not re-send")
         return 3
     _out(args, {"id": env["id"], "path": str(path)}, f"sent {env['id']} -> {env['to']}")
+    return 0
+
+
+def cmd_sent(args, cfg) -> int:
+    if not args.no_sync:
+        gitsync.pull(Path(cfg["store"]))
+    sender = _agent(args, cfg)
+    rows = sent.overview(cfg["store"], sender, args.days, args.all)
+    questions = sum(env["kind"] == "question" for _, env in Store(cfg["store"]).list(sender))
+    _out(args, {"questions_for_me": questions, "letters": rows}, sent.text(rows, questions, args.days))
+    return 0
+
+
+def _send_round(args, cfg, meeting: dict, letters: list[tuple[dict, str]]) -> int:
+    """Send one plan-mode task per member; the meeting file is saved after each, so a crash loses no letter."""
+    if not args.no_sync:
+        gitsync.pull(Path(cfg["store"]))
+    number = len(meeting["rounds"]) + 1
+    meeting["rounds"].append({})
+    for member, body in letters:
+        _, env, _ = _deliver_envelope(
+            args, cfg, sender=meeting["from"], to=meeting["to"], kind="task", body=body,
+            subject=f"會議 {meeting['id'][-6:]} 第 {number} 輪（{member['name']}）：{meeting['subject']}"[:200],
+            thread=meeting["id"], refs=[f"meeting:{meeting['id']}"], dispatch=meet.spec_for(meeting, member),
+            session=_resolve_session(None), model=member.get("model"), pull_first=False)
+        meeting["rounds"][-1][member["name"]] = env["id"]
+        meet.save(meeting)
+    data = {"id": meeting["id"], "round": number, "letters": meeting["rounds"][-1]}
+    text = f"meeting {meeting['id']} round {number}: sent to {', '.join(meeting['rounds'][-1])}"
+    try:
+        _sync(args, cfg, f"relay: meeting {meeting['id']} round {number}")
+    except gitsync.SyncError as exc:
+        _out(args, {**data, "queued": True, "error": str(exc)},
+             f"{text}\nqueued locally, not pushed yet ({exc}); run `sync` later, do not re-send")
+        return 3
+    _out(args, data, text)
+    return 0
+
+
+def cmd_meet(args, cfg) -> int:
+    if args.action == "open":
+        if not (args.subject and args.members and args.repo):
+            raise SystemExit("meet open needs --subject, --with and --repo")
+        meeting = meet.new(args.subject, _read_body(args), meet.parse_members(args.members), args.repo,
+                           args.to, args.timeout, _agent(args, cfg, "sender"))
+        return _send_round(args, cfg, meeting, meet.plan_round(meeting, cfg))
+    if args.action == "list":
+        rows = [{k: m.get(k) for k in ("id", "subject", "status", "decision")} | {"rounds": len(m["rounds"])}
+                for m in meet.load_all()]
+        _out(args, rows, "\n".join(f"{r['id']}  {r['status']}  {r['rounds']} 輪  {r['subject']}" for r in rows) or "（沒有會議）")
+        return 0
+    if not args.id:
+        raise SystemExit(f"meet {args.action} needs a meeting id")
+    if not args.no_sync:
+        gitsync.pull(Path(cfg["store"]))
+    meeting = meet.load(args.id)
+    if args.action == "show":
+        rounds = [meet.answers(meeting, cfg, n) for n in range(len(meeting["rounds"]))]
+        _out(args, {**meeting, "answers": rounds}, meet.minutes(meeting, cfg))
+        return 0
+    if args.action == "next":
+        return _send_round(args, cfg, meeting, meet.plan_round(meeting, cfg, args.skip_missing))
+    path = meet.close(meeting, cfg, args.decision or "", args.skip_missing)
+    _out(args, {"id": meeting["id"], "status": "closed", "minutes": str(path)}, f"closed {meeting['id']}; minutes: {path}")
+    _sync(args, cfg, f"relay: meeting {meeting['id']} closed")
     return 0
 
 
@@ -1018,6 +1083,28 @@ def parser() -> argparse.ArgumentParser:
                         "home if missing, trusted by the worker, added to dispatch.senders; repeatable")
     s.set_defaults(func=cmd_setup_local)
 
+    s = sub.add_parser("sent", help="letters I sent that are still unread, unanswered or open (SPEC 22)")
+    s.add_argument("--agent")
+    s.add_argument("--days", type=int, default=14)
+    s.add_argument("--all", action="store_true", help="include settled letters")
+    s.set_defaults(func=cmd_sent)
+
+    s = sub.add_parser("meet", help="several agents answer one question, review each other, one decision (SPEC 21)")
+    s.add_argument("action", choices=("open", "show", "next", "close", "list"))
+    s.add_argument("id", nargs="?", help="meeting id (show, next, close)")
+    s.add_argument("--from", dest="sender")
+    s.add_argument("--subject")
+    topic = s.add_mutually_exclusive_group()
+    topic.add_argument("--body")
+    topic.add_argument("--body-file", help="path, or - for stdin")
+    s.add_argument("--with", dest="members", help=f"two or more of {','.join(meet.RUNTIMES)}; runtime=model pins a model")
+    s.add_argument("--repo", help="receiver-side repo the members may read")
+    s.add_argument("--to", default="claude-code", help="mailbox of the worker that runs the members")
+    s.add_argument("--timeout", type=int, default=dispatcher.DEFAULT_TIMEOUT_MIN, help="minutes per member")
+    s.add_argument("--skip-missing", action="store_true", help="next/close: go on without members that have not answered")
+    s.add_argument("--decision", help="close: the decision, required")
+    s.set_defaults(func=cmd_meet)
+
     s = sub.add_parser("inbox", help="list open messages")
     s.add_argument("--agent")
     s.add_argument("--all", action="store_true", help="include done")
@@ -1063,6 +1150,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args, cfg)
     except (StoreError, envelope.EnvelopeError, gitsync.SyncError, dispatcher.DispatchError,
-            antigravity_archive.ArchiveError, signing.SigningError, relay_gc.GcError, accepter.AcceptError, OSError) as exc:
+            antigravity_archive.ArchiveError, signing.SigningError, relay_gc.GcError, accepter.AcceptError, meet.MeetError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
