@@ -29,7 +29,7 @@ python -m agent_relay ack <id>
 - 派工信要簽章（SPEC 第 13 節）：寄件端先 `relay keygen`，把公鑰交給收件端，由收件端 `relay trust <你的信箱> <公鑰>`。有金鑰時 `send` 會自動簽章。收件端 `dispatch.senders` 沒設就拒絕所有派工。
 - 要收件端**自動開新 Session 施工**：加 `--run claude|claude-3p|codex|agy|hermes --repo <收件端 repo>`（見 [SPEC.md](SPEC.md) 第 7 節）。claude-3p 走維護者的 Claude Desktop 3P gateway（見 SPEC 第 7 節）。收件端要先在 config 的 `dispatch` 允許該 runtime 與 repo。不確定派給誰就寫 `--run auto`，收件端依複雜度與它的額度挑（SPEC 第 10 節）；`--path` 寫出工人可改的檔案範圍（SPEC 第 9 節）。
 
-- 要兩個以上 agent 對同一題各自作答、互相挑錯：`python -m agent_relay meet open --subject … --body-file … --with claude,agy --repo <repo>`，答完 `meet next`，需要時用 `meet summary` 請一位成員整理，最後由你 `meet close --decision`（SPEC 第 21 節）。
+- 要兩個以上 agent 對同一題各自作答、互相挑錯：`python -m agent_relay meet open --subject … --body-file … --with claude,agy --repo <repo>`，答完 `meet next`，需要時用 `meet summary` 請一位成員整理，最後由你 `meet close --decision`（SPEC 第 21 節）。計票只供參考，要連理由一起看；決議由人或主持的 agent 寫。
 
 ## 信箱名稱
 
@@ -77,7 +77,7 @@ Result bodies must attach concrete evidence: test output, commit SHA, and file p
 - Messages enter git history: never include API keys, tokens, or passwords.
 - Task dispatches must be signed (SPEC Section 13): run `relay keygen` on the sender, give the public key to the receiver, and run `relay trust <your-mailbox> <pubkey>` on the receiver. When a key exists, `send` signs automatically. If `dispatch.senders` is unset on the receiver, all dispatches are refused.
 - To make the receiver **automatically spawn a new worker session**: pass `--run claude|claude-3p|codex|agy|hermes --repo <receiver-repo>` (see [SPEC.en.md](SPEC.en.md) Section 7). `claude-3p` routes through the local Claude Desktop 3P gateway. The receiver must allow that runtime and repository under `dispatch` in `config.json`. Pass `--run auto` to let the receiver pick based on complexity and local quota (SPEC Section 10), and `--path` to restrict the files the worker may modify (SPEC Section 9).
-- To have two or more agents answer one question and challenge each other, use `python -m agent_relay meet open --subject … --body-file … --with claude,agy --repo <repo>`, then `meet next`, optionally `meet summary` to have one member summarize, and finish with your own `meet close --decision` (SPEC Section 21).
+- To have two or more agents answer one question and challenge each other, use `python -m agent_relay meet open --subject … --body-file … --with claude,agy --repo <repo>`, then `meet next`, optionally `meet summary` to have one member summarize, and finish with your own `meet close --decision` (SPEC Section 21). The tally is information only: read it together with the reasons. A person or the agent running the meeting writes the decision.
 
 ## Mailbox Names
 

@@ -311,7 +311,7 @@ def minutes(meeting: dict, cfg: dict) -> str:
         lines += [f"## 第 {number + 1} 輪", ""]
         current = answers(meeting, cfg, number)
         if number and tally(current):
-            lines += [f"立場：{tally_text(current)}", ""]
+            lines += [f"立場：{tally_text(current)}", "", "計票只供參考，要連理由一起看；決議由人或主持的 agent 寫。", ""]
         for name, answer in current.items():
             lines += [f"### {name}（{answer['status']}）", "", answer["text"] or "（沒有回覆）", ""]
     return redact("\n".join(lines).rstrip() + "\n")
