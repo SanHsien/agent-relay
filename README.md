@@ -148,7 +148,7 @@ Windows 相容性調研（herdr、magpie、opencodex、cortex）：[報告](docs
 | [codebase-memory-mcp](https://github.com/SanHsien/codebase-memory-mcp) | 程式碼知識圖譜 | T-20261019-07 |
 | [Private Repo: 環境審計工具] | 環境審計 | T-20261019-07 |
 | [codex-reset-checker](https://github.com/SanHsien/codex-reset-checker) | 額度與重置時間查詢 | T-20261018-16 |
-| [codex-auto-retry](https://github.com/SanHsien/codex-auto-retry) | 限流斷線原地續跑 | T-20261018-16 |
+| [codex-auto-retry](https://github.com/SanHsien/codex-auto-retry) | 限流斷線原地續跑（2026-12-26 停止維護） | T-20261018-16 |
 | [Antigravity-Manager](https://github.com/SanHsien/Antigravity-Manager) | Antigravity 帳號切換 | T-20261018-16 |
 
 ### Phase 3：驗收閉環

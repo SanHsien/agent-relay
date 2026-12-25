@@ -148,7 +148,7 @@ The pipeline is organized into three phases, reusing the repositories below. The
 | [codebase-memory-mcp](https://github.com/SanHsien/codebase-memory-mcp) | Codebase knowledge graph | T-20261019-07 |
 | [Private Repo: Environment Audit Tool] | Environment auditing | T-20261019-07 |
 | [codex-reset-checker](https://github.com/SanHsien/codex-reset-checker) | Quota and reset-time lookup | T-20261018-16 |
-| [codex-auto-retry](https://github.com/SanHsien/codex-auto-retry) | In-place auto-resume on rate limits and disconnects | T-20261018-16 |
+| [codex-auto-retry](https://github.com/SanHsien/codex-auto-retry) | In-place auto-resume on rate limits and disconnects (unmaintained since 2026-12-26) | T-20261018-16 |
 | [Antigravity-Manager](https://github.com/SanHsien/Antigravity-Manager) | Antigravity account switching | T-20261018-16 |
 
 ### Phase 3: Verification Loop
