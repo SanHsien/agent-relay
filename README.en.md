@@ -128,7 +128,7 @@ The pipeline is organized into three phases, reusing the repositories below. The
 
 | Repo | Role | Adapter Layer | Task |
 | --- | --- | --- | --- |
-| [agentdeck](https://github.com/SanHsien/agentdeck) | Windows system tray, scheduled polling | Tray checks mailbox each cycle and shows toast notifications; its Task Scheduler pattern is reused here | T-20261019-01 |
+| [agentdeck](https://github.com/SanHsien/agentdeck) | Windows system tray, scheduled polling (unmaintained since 2026-12-26) | Tray checks mailbox each cycle and shows toast notifications; its Task Scheduler pattern is reused here | T-20261019-01 |
 | [Private Repo: Personal Memory Store] | Message store (`mailbox` branch) | Stores messages on an orphan branch without touching `main` | T-20261019-01 |
 | [agent-session-restore](https://github.com/SanHsien/agent-session-restore) | Session registry and fast resume | Messages set `--project asr:<session-name>`; the doorbell resolves the project path from its session registry before dropping a handoff card | T-20261019-02 |
 | [line-desktop-mcp](https://github.com/SanHsien/line-desktop-mcp) | LINE Desktop bridge | Mobile doorbell candidate. Because it requires manual confirmation per message, automated mobile notifications currently use Telegram (`command` doorbell) | T-20261019-02 |
