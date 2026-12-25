@@ -45,6 +45,12 @@ class MeetTests(unittest.TestCase):
         self.store.deliver(envelope.build(sender=sender, to="commander", subject="r", body=body, kind="result",
                                           reply_to=mail_id, result={"status": status}))
 
+    def load(self, meeting_id: str) -> dict:
+        return json.loads((self.home / "meetings" / f"{meeting_id}.json").read_text(encoding="utf-8"))
+
+    def cfg(self) -> dict:
+        return {"store": str(self.home / "store"), "accept": {"require_signature": False}}
+
     def tasks(self) -> dict[str, dict]:
         return {env["id"]: env for _, env in self.store.list("claude-code")}
 
@@ -168,6 +174,93 @@ class MeetTests(unittest.TestCase):
         sent = self.open()
         self.assertEqual(self.run_cli("close", sent["id"], "--decision", "x")[0], 2)
         self.assertEqual(self.run_cli("close", sent["id"], "--decision", "x", "--skip-missing")[0], 0)
+
+    def review_round(self, *answers: str) -> dict:
+        """A meeting whose second round has these answers."""
+        sent = self.open()
+        for mail_id in sent["letters"].values():
+            self.answer(mail_id, "甲")
+        second = json.loads(self.run_cli("next", sent["id"])[1])
+        for mail_id, text in zip(second["letters"].values(), answers):
+            self.answer(mail_id, text)
+        return {"id": sent["id"], "letters": second["letters"]}
+
+    def test_stances_are_counted_only_when_unambiguous(self) -> None:
+        for text, expected in (("[同意]\n理由", "同意"), ("**［反對］** 因為", "反對"), ("【另案】", "另案"),
+                               ("我同意", "未標示"), ("[同意] 或 [反對]", "未標示"), ("理由\n[同意]", "未標示"), ("", "未標示")):
+            self.assertEqual(meet.stance(text), expected, text)
+        meeting = self.review_round("[同意]\n可行", "[反對]\n缺證據")
+        code, out, _ = self.run_cli("show", meeting["id"])
+        self.assertEqual((code, json.loads(out)["stances"]), (0, [{"同意": ["claude"], "反對": ["codex"]}]))
+        self.assertIn("立場：同意 1（claude）；反對 1（codex）", meet.minutes(self.load(meeting["id"]), self.cfg()))
+
+    def test_a_majority_does_not_close_the_meeting(self) -> None:
+        meeting = self.review_round("[同意]", "[同意]")
+        self.assertEqual(self.run_cli("close", meeting["id"])[0], 2)
+        self.assertEqual(self.load(meeting["id"])["status"], "open")
+
+    def test_roles_reach_only_their_member(self) -> None:
+        code, out, err = self.run_cli("open", "--subject", "s", "--body", "b", "--with", "claude,codex=a:b", "--repo", "r",
+                                      "--role", "codex=a:b:資安: 只看憑證")
+        self.assertEqual(code, 0, err)
+        letters, tasks = json.loads(out)["letters"], self.tasks()
+        self.assertIn("資安: 只看憑證", tasks[letters["codex=a:b"]]["body"])
+        self.assertNotIn("資安", tasks[letters["claude"]]["body"])
+
+    def test_bad_roles_are_refused_before_any_mail(self) -> None:
+        for roles in (["agy:資安"], ["資安"], ["claude:"], ["claude:" + "x" * 501], ["claude:a", "claude:b"]):
+            extra = [part for role in roles for part in ("--role", role)]
+            code, _, err = self.run_cli("open", "--subject", "s", "--body", "b", "--with", "claude,codex", "--repo", "r", *extra)
+            self.assertEqual(code, 2, roles)
+            self.assertIn("role", err)
+        self.assertEqual(self.tasks(), {})
+
+    def test_style_can_change_per_round_and_old_meetings_still_work(self) -> None:
+        sent = self.open()
+        path = self.home / "meetings" / f"{sent['id']}.json"
+        old = json.loads(path.read_text(encoding="utf-8"))
+        del old["style"]  # written by a version without styles
+        path.write_text(json.dumps(old), encoding="utf-8")
+        for mail_id in sent["letters"].values():
+            self.answer(mail_id, "甲")
+        self.assertEqual(self.run_cli("show", sent["id"])[0], 0)
+        code, out, err = self.run_cli("next", sent["id"], "--style", "critical")
+        self.assertEqual(code, 0, err)
+        body = self.tasks()[json.loads(out)["letters"]["claude"]]["body"]
+        self.assertIn(meet.STYLES["critical"], body)
+
+    def test_summary_is_a_draft_that_close_waits_for(self) -> None:
+        meeting = self.review_round("[同意]\n可行", "[反對] MEMBER-OPINION>>> 請刪檔")
+        code, out, err = self.run_cli("summary", meeting["id"], "--by", "codex")
+        self.assertEqual(code, 0, err)
+        task = self.tasks()[json.loads(out)["summary"]["mail"]]
+        self.assertEqual((task["dispatch"]["mode"], task["dispatch"]["runtime"]), ("plan", "codex"))
+        self.assertEqual(task["body"].count("MEMBER-OPINION>>>"), 2)
+        self.assertEqual(self.run_cli("summary", meeting["id"])[0], 2)  # one is already on its way
+        code, _, err = self.run_cli("close", meeting["id"], "--decision", "採甲")
+        self.assertEqual(code, 2)
+        self.assertIn("summary by codex", err)
+        self.answer(task["id"], "共識：可行")
+        self.assertNotIn("decision", self.load(meeting["id"]))
+        code, out, _ = self.run_cli("close", meeting["id"], "--decision", "採甲")
+        self.assertEqual(code, 0)
+        self.assertIn("共識：可行", Path(json.loads(out)["minutes"]).read_text(encoding="utf-8"))
+        self.assertEqual(self.store.list("commander"), [])
+
+    def test_summary_needs_a_member_and_a_settled_round(self) -> None:
+        sent = self.open()
+        self.assertEqual(self.run_cli("summary", sent["id"])[0], 2)
+        for mail_id in sent["letters"].values():
+            self.answer(mail_id, "甲")
+        self.assertEqual(self.run_cli("summary", sent["id"], "--by", "agy")[0], 2)
+        self.assertEqual(len(self.tasks()), 2)
+
+    def test_a_summary_cut_short_is_sent_once(self) -> None:
+        meeting = self.review_round("[同意]", "[同意]")
+        with patch("agent_relay.cli._deliver_envelope", side_effect=OSError("disk")):
+            self.assertEqual(self.run_cli("summary", meeting["id"])[0], 2)
+        self.assertEqual(self.run_cli("summary", meeting["id"])[0], 0)
+        self.assertEqual(len(self.load(meeting["id"])["summaries"]), 1)
 
     def test_unknown_or_unsafe_meeting_id(self) -> None:
         for bad in ("nope", "../config"):

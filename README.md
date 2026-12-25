@@ -115,7 +115,7 @@ python -m agent_relay accept <回信 id> --repo C:\GitHub\<repo>  # 在本機重
 | 不經人工的收信處理（預設工人、自動驗收、通知自動結案） | `dispatch.default`、`accept.auto` | 18 | — | — |
 | 本機一鍵建立與復原 | `setup-local` | 19 | [真實端到端](docs/evidence/2026-10-21-real-e2e.md) | — |
 | 非同步結構化決策問答 | `ask`／`inbox --questions`／`answer` | 1 | — | T-20261114-05 |
-| 多個 agent 開會：各自作答、互審、寫下決議 | `meet open`／`show`／`next`／`close` | 21 | — | — |
+| 多個 agent 開會：各自作答、互審、寫下決議 | `meet open`／`show`／`next`／`summary`／`close` | 21 | — | — |
 | 寄出未結總覽：誰還沒讀、還沒回 | `sent` | 22 | — | — |
 
 Windows 相容性調研（herdr、magpie、opencodex、cortex）：[報告](docs/reports/2026-10-20-windows-session-control.md)。
@@ -177,6 +177,7 @@ python -m unittest discover -s tests -v
 
 - **Kai Lee（iaKai Studio）**〈[我幫 AI 蓋了一間辦公室，讓他們自己開會](https://www.iakaistudio.com/ai-office)〉：會議、結論必填、決議由人拍板，以及誰還沒讀的總覽。
 - **Chichieh Huang（[Cairn.ink](https://github.com/Cairn-ink/cairn-memory)）**：讓不同的 AI 互相審查到有共識，以及漏信的實測經驗。
+- **[agentdeck](https://github.com/SanHsien/agentdeck) 的 AI 圓桌**（衍生自 [aqua5230/usage](https://github.com/aqua5230/usage)，AGPL-3.0）：互審先表態再計票、成員角色、討論方式、結案前整理稿。只採用觀念，程式與提示文字都重新撰寫。
 - **[OpenAB](https://github.com/openabdev/openab-sb)（openabdev）**：各家 agent 喚醒做法的整理，用來核對本 repo 的設計。
 
 ## 授權

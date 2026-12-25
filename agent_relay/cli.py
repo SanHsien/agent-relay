@@ -326,6 +326,15 @@ def cmd_sent(args, cfg) -> int:
     return 0
 
 
+def _send_member(args, cfg, meeting: dict, member: dict, body: str, label: str) -> str:
+    _, env, _ = _deliver_envelope(
+        args, cfg, sender=meeting["from"], to=meeting["to"], kind="task", body=body,
+        subject=f"會議 {meeting['id'][-6:]} {label}（{member['name']}）：{meeting['subject']}"[:200],
+        thread=meeting["id"], refs=[f"meeting:{meeting['id']}"], dispatch=meet.spec_for(meeting, member),
+        session=_resolve_session(None), model=member.get("model"), pull_first=False)
+    return env["id"]
+
+
 def _send_round(args, cfg, meeting: dict, letters: list[tuple[dict, str]]) -> int:
     """Send one plan-mode task per member; `meet next` finishes a round that was cut short."""
     if not args.no_sync:
@@ -334,16 +343,15 @@ def _send_round(args, cfg, meeting: dict, letters: list[tuple[dict, str]]) -> in
         meet.start_round(meeting, letters)
     number = len(meeting["rounds"])
     for member, body in letters:
-        _, env, _ = _deliver_envelope(
-            args, cfg, sender=meeting["from"], to=meeting["to"], kind="task", body=body,
-            subject=f"會議 {meeting['id'][-6:]} 第 {number} 輪（{member['name']}）：{meeting['subject']}"[:200],
-            thread=meeting["id"], refs=[f"meeting:{meeting['id']}"], dispatch=meet.spec_for(meeting, member),
-            session=_resolve_session(None), model=member.get("model"), pull_first=False)
-        meet.mark_sent(meeting, member, env["id"])
+        meet.mark_sent(meeting, member, _send_member(args, cfg, meeting, member, body, f"第 {number} 輪"))
     data = {"id": meeting["id"], "round": number, "letters": meeting["rounds"][-1]}
     text = f"meeting {meeting['id']} round {number}: sent to {', '.join(meeting['rounds'][-1])}"
+    return _push_sent(args, cfg, data, text, f"relay: meeting {meeting['id']} round {number}")
+
+
+def _push_sent(args, cfg, data: dict, text: str, message: str) -> int:
     try:
-        _sync(args, cfg, f"relay: meeting {meeting['id']} round {number}")
+        _sync(args, cfg, message)
     except gitsync.SyncError as exc:
         _out(args, {**data, "queued": True, "error": str(exc)},
              f"{text}\nqueued locally, not pushed yet ({exc}); run `sync` later, do not re-send")
@@ -356,8 +364,10 @@ def cmd_meet(args, cfg) -> int:
     if args.action == "open":
         if not (args.subject and args.members and args.repo):
             raise SystemExit("meet open needs --subject, --with and --repo")
-        meeting = meet.new(args.subject, _read_body(args), meet.parse_members(args.members), args.repo,
-                           args.to, args.timeout, _agent(args, cfg, "sender"))
+        members = meet.parse_members(args.members)
+        meet.assign_roles(members, args.role or [])
+        meeting = meet.new(args.subject, _read_body(args), members, args.repo,
+                           args.to, args.timeout, _agent(args, cfg, "sender"), args.style or "balanced")
         return _send_round(args, cfg, meeting, meet.plan_round(meeting, cfg))
     if args.action == "list":
         rows = [{k: m.get(k) for k in ("id", "subject", "status", "decision")} | {"rounds": len(m["rounds"])}
@@ -371,12 +381,24 @@ def cmd_meet(args, cfg) -> int:
     meeting = meet.load(args.id)
     if args.action == "show":
         rounds = [meet.answers(meeting, cfg, n) for n in range(len(meeting["rounds"]))]
-        _out(args, {**meeting, "answers": rounds}, meet.minutes(meeting, cfg))
+        extra = {"answers": rounds, "stances": [meet.tally(r) for r in rounds[1:]],
+                 "summaries": [{**entry, **answer} for entry, answer in meet.summaries(meeting, cfg)]}
+        _out(args, {**meeting, **extra}, meet.minutes(meeting, cfg))
         return 0
     if args.action == "next":
         if meeting["status"] == "open" and meet.unsent(meeting):
+            if args.style:
+                raise SystemExit("the current round is only partly sent: finish it with `meet next`, without --style")
             return _send_round(args, cfg, meeting, meet.unsent(meeting))
+        meeting["style"] = args.style or meeting.get("style", "balanced")
         return _send_round(args, cfg, meeting, meet.plan_round(meeting, cfg, args.skip_missing))
+    if args.action == "summary":
+        entry, member, body = meet.start_summary(meeting, cfg, args.by, args.skip_missing)
+        entry["mail"] = _send_member(args, cfg, meeting, member, body, "整理稿")
+        meet.save(meeting)
+        return _push_sent(args, cfg, {"id": meeting["id"], "summary": entry},
+                          f"meeting {meeting['id']}: {member['name']} is writing the summary; read it with `meet show`",
+                          f"relay: meeting {meeting['id']} summary")
     path = meet.close(meeting, cfg, args.decision or "", args.skip_missing)
     data, text = {"id": meeting["id"], "status": "closed", "minutes": str(path)}, f"closed {meeting['id']}; minutes: {path}"
     try:
@@ -1097,18 +1119,21 @@ def parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_sent)
 
     s = sub.add_parser("meet", help="several agents answer one question, review each other, one decision (SPEC 21)")
-    s.add_argument("action", choices=("open", "show", "next", "close", "list"))
-    s.add_argument("id", nargs="?", help="meeting id (show, next, close)")
+    s.add_argument("action", choices=("open", "show", "next", "summary", "close", "list"))
+    s.add_argument("id", nargs="?", help="meeting id (show, next, summary, close)")
     s.add_argument("--from", dest="sender")
     s.add_argument("--subject")
     topic = s.add_mutually_exclusive_group()
     topic.add_argument("--body")
     topic.add_argument("--body-file", help="path, or - for stdin")
     s.add_argument("--with", dest="members", help=f"two or more of {','.join(meet.RUNTIMES)}; runtime=model pins a model")
+    s.add_argument("--role", action="append", metavar="MEMBER:ROLE", help="open: the viewpoint of one member; repeatable")
+    s.add_argument("--style", choices=tuple(meet.STYLES), help="open/next: how members review each other (default balanced)")
+    s.add_argument("--by", help="summary: the member that writes it (default: the first with a usable answer)")
     s.add_argument("--repo", help="receiver-side repo the members may read")
     s.add_argument("--to", default="claude-code", help="mailbox of the worker that runs the members")
     s.add_argument("--timeout", type=int, default=dispatcher.DEFAULT_TIMEOUT_MIN, help="minutes per member")
-    s.add_argument("--skip-missing", action="store_true", help="next/close: go on without members that have not answered")
+    s.add_argument("--skip-missing", action="store_true", help="next/summary/close: go on without members that have not answered")
     s.add_argument("--decision", help="close: the decision, required")
     s.set_defaults(func=cmd_meet)
 

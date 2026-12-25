@@ -115,7 +115,7 @@ Commander ──send──▶ store/mailboxes/<worker>/new/ ──git push──
 | Unattended mail handling (default worker, auto-accept, auto-ack notes) | `dispatch.default`, `accept.auto` | 18 | — | — |
 | One-command local setup and recovery | `setup-local` | 19 | [Real E2E](docs/evidence/2026-10-21-real-e2e.md) | — |
 | Async structured decision questions | `ask` / `inbox --questions` / `answer` | 1 | — | T-20261114-05 |
-| Agent meetings: independent answers, cross review, one decision | `meet open` / `show` / `next` / `close` | 21 | — | — |
+| Agent meetings: independent answers, cross review, one decision | `meet open` / `show` / `next` / `summary` / `close` | 21 | — | — |
 | Unsettled outgoing mail: who has not read or answered | `sent` | 22 | — | — |
 
 Windows compatibility research (herdr, magpie, opencodex, cortex): [Report](docs/reports/2026-10-20-windows-session-control.md).
@@ -177,6 +177,7 @@ The ideas behind `meet` and `sent` come from the work below. Only the approaches
 
 - **Kai Lee (iaKai Studio)**, "[I built an office for my AIs so they can hold their own meetings](https://www.iakaistudio.com/ai-office)" (in Chinese): meetings, a mandatory conclusion, decisions made by a person, and the view of who has not read what.
 - **Chichieh Huang ([Cairn.ink](https://github.com/Cairn-ink/cairn-memory))**: having different AIs review each other until they agree, and field experience with lost messages.
+- **The AI roundtable in [agentdeck](https://github.com/SanHsien/agentdeck)** (derived from [aqua5230/usage](https://github.com/aqua5230/usage), AGPL-3.0): stances with a tally, member roles, discussion styles and a summary before closing. Only the ideas were used; the code and prompts were written from scratch.
 - **[OpenAB](https://github.com/openabdev/openab-sb) (openabdev)**: the survey of how each agent platform can be woken, used to check this design.
 
 ## License
