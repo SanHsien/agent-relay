@@ -179,6 +179,8 @@ python -m unittest discover -s tests -v
 - **Chichieh Huang（[Cairn.ink](https://github.com/Cairn-ink/cairn-memory)）**：讓不同的 AI 互相審查到有共識，以及漏信的實測經驗。
 - **[agentdeck](https://github.com/SanHsien/agentdeck) 的 AI 圓桌**（衍生自 [aqua5230/usage](https://github.com/aqua5230/usage)，AGPL-3.0）：互審先表態再計票、成員角色、討論方式、結案前整理稿。只採用觀念，程式與提示文字都重新撰寫。
 - **[OpenAB](https://github.com/openabdev/openab-sb)（openabdev）**：各家 agent 喚醒做法的整理，用來核對本 repo 的設計。
+- **[claude-research-guard](https://github.com/eliseorobles/claude-research-guard)（eliseorobles，MIT）**：「結束碼 0 也要檢查輸出有沒有壞掉或陷入重複」的觀念。該套件沒通過本機安全掃描，沒有安裝或執行；判斷條件與程式自行撰寫。
+- **[Codync](https://github.com/leepokai/Codync)（leepokai，Apache-2.0）**：換工人接手時交代前一位做到哪裡的觀念，程式自行撰寫。
 
 ## 授權
 

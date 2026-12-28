@@ -179,6 +179,8 @@ The ideas behind `meet` and `sent` come from the work below. Only the approaches
 - **Chichieh Huang ([Cairn.ink](https://github.com/Cairn-ink/cairn-memory))**: having different AIs review each other until they agree, and field experience with lost messages.
 - **The AI roundtable in [agentdeck](https://github.com/SanHsien/agentdeck)** (derived from [aqua5230/usage](https://github.com/aqua5230/usage), AGPL-3.0): stances with a tally, member roles, discussion styles and a summary before closing. Only the ideas were used; the code and prompts were written from scratch.
 - **[OpenAB](https://github.com/openabdev/openab-sb) (openabdev)**: the survey of how each agent platform can be woken, used to check this design.
+- **[claude-research-guard](https://github.com/eliseorobles/claude-research-guard) (eliseorobles, MIT)**: the idea that output still needs a check for corruption and repetition loops when the exit code is 0. The package did not pass the local safety scan and was neither installed nor run; the conditions and code are our own.
+- **[Codync](https://github.com/leepokai/Codync) (leepokai, Apache-2.0)**: the idea of telling the next worker how far the previous one got. The code is our own.
 
 ## License
 

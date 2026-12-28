@@ -202,6 +202,7 @@ relay send ──寫入 new/──▶ mailboxes/<收件者>/new/<id>.json ──
     `setup-local` 的預設模型是 `gpt-6.1-sol`。
   - 讀不到設定檔時回 `refused`。`runtime auto`、改派、升級都不會選它，因為它的額度查不到，必須明寫 `--run claude-3p`。
 - **假造的工具呼叫**：工人的回報裡若出現用文字寫出的工具呼叫標記，例如 `<function_calls>`、`<invoke name=`，表示它可能沒有真的讀檔、自己編了輸出。實測 claude-3p 曾發生一次。回信會加上警告，`result.warnings` 為 `["fake-tool-calls"]`；唯讀工單的 prompt 也會要求先用工具讀實際檔案，結論附檔名與行號。
+- **異常的輸出**：結束碼 0 不代表回報可用。工人的回報裡若有大量無法解碼的字元、控制字元，或同一段文字連續重複（合計 200 字以上），回信會加上警告，`result.warnings` 加上 `"garbled-output"`。這只是提醒，不改變驗收結果。
 - **唯讀（plan）claude 工人的工具**：只給 `--tools Read,Glob,Grep`。agent-cortex 的唯讀組法原本傳 `--tools ""`，等於一個工具都不給；實測時，工人因此讀不到任何檔案。寫入仍由 plan 權限模式擋下。
 - **claude 工人的隔離**（`claude` 與 `claude-3p` 都適用）：
   - 加上 `--strict-mcp-config --mcp-config <空清單>`：工人拿不到維護者的 MCP 伺服器。實測曾看到工人試著呼叫維護者的 GitHub、爬網、搜尋 MCP。
@@ -313,6 +314,7 @@ git 狀態                                  分支、已追蹤但未提交的檔
   - 其他失敗不重試。重試次數由 `dispatch.retries`（0～3，預設 1）控制；每次嘗試都列在回信的「嘗試」段，前幾次的 log 保留為 `output.<n>.log`。
   - 判斷只看 runtime 自己回報的錯誤：JSON 事件裡的 `is_error` 結果、`api_error_status`、codex 的 `error`／`turn.failed`，加上最後幾行非 JSON 的 stderr。工人自己的輸出（工具結果、報告裡提到 429 或 `rate_limiter.py`）不算。
   - 已被限流的 runtime 不會再被改派回去。
+  - 重跑或改派時，prompt 尾端附上前一次的中斷原因與 worktree 目前的變更，請下一個工人先確認哪些做完、哪些只做一半。這段放在圍欄內並標明是資料不是指令，長度有上限。
   - **每次嘗試前、跑驗收閘門前都重寫租約並延長簽出期限**；reaper 補 `interrupted` 前也會先確認那個 dispatch 行程是否還活著。
 - **交接卡**：`relay advise --card` 印出 Obsidian／Markdown 卡片：frontmatter（status、complexity、runtime、model、effort、tags）＋派給誰、範圍、要做什麼、驗收條件、備案、派工當下的額度。
 

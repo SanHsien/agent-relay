@@ -587,6 +587,24 @@ class Claude3pTests(DispatchBase):
         self.assertIn("假造的工具呼叫", reply["body"])
         self.assertEqual(reply["result"]["warnings"], ["fake-tool-calls"])
 
+    def test_garbled_output_with_exit_zero_is_flagged(self):
+        self.cfg["dispatch"]["runtimes"] = ["claude"]
+        env = self.send_task(mode="plan")
+        report = self.run_fake(env, "import json; print(json.dumps({'type': 'result', 'result': 'I will check. ' * 60}))")
+        self.assertEqual((report["status"], report["warnings"]), ("ok", ["garbled-output"]))
+        reply = self.reply_for(env)
+        self.assertIn("連續重複", reply["body"])
+        self.assertEqual(reply["result"]["warnings"], ["garbled-output"])
+
+    def test_garbled_tells_broken_text_from_normal_reports(self):
+        for broken in ("a\x00b", "\x01\x02\x03", "\ufffd" * 6, "好的，" * 80, "ab" * 120, "same line\n" * 30):
+            with self.subTest(broken=broken[:12]):
+                self.assertIsNotNone(dispatch.garbled(broken))
+        table = "| --- | --- | --- |\n" + "=" * 400 + "\n" + "".join(f"test_{i} ... ok\n" for i in range(300))
+        for fine in ("", "做了什麼：改 a.py。", table, "0" * 400, "\x1b[32mok\x1b[0m " * 5, "\ufffd 一個壞字", "x = [0, 0, 0]\n" * 5):
+            with self.subTest(fine=fine[:12]):
+                self.assertIsNone(dispatch.garbled(fine))
+
     def test_run_removes_variables_set_to_none(self):
         with mock.patch.dict(os.environ, {"ANTHROPIC_AUTH_TOKEN": "login"}):
             log = self.dir / "env.log"
