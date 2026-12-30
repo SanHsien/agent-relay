@@ -1,6 +1,11 @@
 name: CI
 on:
   push:
+    # 只改維護紀錄的推送不跑；PR 不過濾，因為有必過檢查。
+    paths-ignore:
+      - AGENTS.md
+      - REVIEW.md
+      - ROADMAP.md
   pull_request:
 permissions:
   contents: read
