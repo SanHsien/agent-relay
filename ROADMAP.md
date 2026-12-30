@@ -4,6 +4,8 @@
 > 現況段的數字是 2026-10-29 依 `main` `a92207cb5833` 查的快照，開工前先重查 GitHub。
 
 ## 現況
+2026-12-31 核對 `8e9f952`：12-22 之後新增 `meet`（多個 agent 各自作答、互相審查，寫下決議才結案）、`sent`（列出自己寄出、還沒讀或沒回的信）、可替共用的 Codex 帳號保留額度（查不到額度時不派）、亂碼回報警告，以及重試時告訴下一個工人上次停在哪裡；規則見 `SPEC.md`。測試改成只在 Windows 跑。`main` 的 CI、CodeQL 成功，Dependabot 警示 0 筆。下方各列的觸發條件都還沒出現。
+
 2026-12-22 寄件者可用 `cancel` 取消或 `resend` 重寄未結案信件，並封存對應的 Antigravity 新對話。
 
 決策問答 T-20261114-05 的選項代號驗證、整批回答預檢與已結案保護已提交為 `88addb6`；依整合者沙盒外驗收回報，Python 3.14 與 3.11 各 481 tests OK、doc parity PASS、links 0 broken、mutation 21/21 killed。第二輪小修補上單行 note、Unicode `Cf` 代號拒絕與兩項 mutation 回歸；驗證範圍見 [修正證據](docs/evidence/2026-11-14-question-fixes.md)。協定與操作流程見 `SPEC.md` 第 1 節。
