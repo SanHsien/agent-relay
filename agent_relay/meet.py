@@ -86,15 +86,25 @@ def load_all() -> list[dict]:
 
 
 def parse_members(text: str) -> list[dict]:
-    """`codex,claude=opus` -> [{runtime: codex}, {runtime: claude, model: opus}]; names must be unique."""
+    """`codex@high,claude=opus` -> [{runtime: codex, effort: high}, {runtime: claude, model: opus}]; names must be unique.
+
+    Model ids may contain `:` but never `@`, so `@` always starts the effort.
+    """
     members = []
     for part in (p.strip() for p in text.split(",")):
-        runtime, sep, model = part.partition("=")
+        route, at, effort = part.partition("@")
+        runtime, sep, model = route.partition("=")
         if runtime not in RUNTIMES:
             raise MeetError(f"member {part!r}: runtime must be one of {', '.join(RUNTIMES)}")
         if sep and not dispatch.MODEL_RE.fullmatch(model):
             raise MeetError(f"member {part!r}: bad model id")
-        members.append({"name": part, "runtime": runtime, **({"model": model} if sep else {})})
+        if at and effort not in dispatch.EFFORTS:
+            raise MeetError(f"member {part!r}: effort must be one of {', '.join(dispatch.EFFORTS)}")
+        problem = dispatch.effort_problem(runtime, model, effort)
+        if problem:
+            raise MeetError(f"member {part!r}: {problem}")
+        members.append({"name": part, "runtime": runtime, **({"model": model} if sep else {}),
+                        **({"effort": effort} if at else {})})
     names = [m["name"] for m in members]
     if len(names) < MIN_MEMBERS or len(set(names)) != len(names):
         raise MeetError(f"a meeting needs at least {MIN_MEMBERS} different members")
@@ -126,7 +136,7 @@ def new(subject: str, topic: str, members: list[dict], repo: str, to: str, timeo
 
 def spec_for(meeting: dict, member: dict) -> dict:
     spec = {"runtime": member["runtime"], "repo": meeting["repo"], "mode": "plan", "timeout_minutes": meeting["timeout"]}
-    return {**spec, "model": member["model"]} if "model" in member else spec
+    return {**spec, **{key: member[key] for key in ("model", "effort") if key in member}}
 
 
 def answers(meeting: dict, cfg: dict, round_no: int = -1) -> dict[str, dict]:

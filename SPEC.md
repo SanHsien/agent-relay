@@ -144,7 +144,7 @@ relay send ──寫入 new/──▶ mailboxes/<收件者>/new/<id>.json ──
 | `runtime` | 是 | `claude`、`claude-3p`、`codex`、`agy`、`hermes` |
 | `repo` | 是 | 收件端機器上的 git repo 路徑，或 `asr:<會話名>` |
 | `mode` | 否 | `build`（預設，工人改 worktree 裡的檔，relay 事後替它 commit）或 `plan`（唯讀） |
-| `model`、`effort` | 否 | 交給該 runtime 的模型與推理強度。`model` 只能是模型 id 的字元（`[A-Za-z0-9._:/-]`，不可 `-` 開頭）；`effort` 只能是 `low`／`medium`／`high`／`xhigh` |
+| `model`、`effort` | 否 | 交給該 runtime 的模型與推理強度。`model` 只能是模型 id 的字元（`[A-Za-z0-9._:/-]`，不可 `-` 開頭）；`effort` 只能是 `low`／`medium`／`high`／`xhigh`，傳遞方式與不支援的組合見下方「思考強度」 |
 | `timeout_minutes` | 否 | 1～120，預設 30。超時就結束整棵行程，回信 `status: timeout` |
 | `base` | 否 | 施工起點的完整 commit sha（40 個小寫 hex；短前綴可能被能推送 origin 的人暴力碰撞，所以不收）。寄件端 `--base` 可寫任何 ref，CLI 會在目前的 repo 先解析成完整 sha。收件端本機沒有就 `git fetch origin` 一次，仍找不到就 `refused`。沒寫就用收件端當下的 HEAD；那可能在別的分支上，或帶著還沒推送的 commit，所以要把成果帶回去（第 14 節）的派工都應該寫 `base` |
 
@@ -208,6 +208,12 @@ relay send ──寫入 new/──▶ mailboxes/<收件者>/new/<id>.json ──
   - 加上 `--strict-mcp-config --mcp-config <空清單>`：工人拿不到維護者的 MCP 伺服器。實測曾看到工人試著呼叫維護者的 GitHub、爬網、搜尋 MCP。
   - 加上 `--setting-sources project,local`：不載入維護者使用者層的 hooks 與 plugins。
   - claude-3p 另外加 `--bare`：不載入 CLAUDE.md、不使用自動記憶。官方 claude 不能用 `--bare`，因為它靠 OAuth 登入，而 `--bare` 不讀 OAuth；所以官方 claude 工人仍會載入全域 CLAUDE.md。
+- **思考強度（`effort`）**：沒寫就不傳任何旗標，由各程式用自己的預設值。寫了就一定傳給程式，或明確拒絕，不會默默忽略；回信會列出要求的強度與完整指令。
+  - `claude`、`claude-3p`、`agy` 用 `--effort`，`codex` 用 `-c model_reasoning_effort=…`，`hermes` 用 `--reasoning`。經 agent-cortex 或內建組法都一樣。
+  - 寄件時就拒絕：不支援強度的舊款 Claude（例如 `claude-haiku-4-5`）、沒有 `xhigh` 的 Claude（Opus 4.5／4.6、Sonnet 4.6，依[官方說明](https://platform.claude.com/docs/en/build-with-claude/effort)）。Claude Code 對這些組合不會報錯：實測前者完全不送，後者把 `xhigh` 降成 `high`。
+  - `agy` 的模型代號若已帶強度（例如 `gemini-4-carbon-high`），和 `effort` 不同就拒絕；要另外指定強度，請用不帶強度的代號（`gemini-4-carbon`）。
+  - 環境變數 `CLAUDE_CODE_EFFORT_LEVEL` 會蓋過 `--effort`（實測），所以有指定強度時，relay 不把它帶給 claude 工人。
+  - relay 只認得上面這些組合。其他模型支不支援，由各程式或服務端決定；`claude-3p` 與 `hermes` 背後的服務是否照做，relay 無法確認。
 - **hermes**（Hermes Windows desktop 版 CLI）：`hermes.exe -z <短指令> --in <worktree> -t file --usage-file runs/<id>/hermes-usage.json`，可加 `-m`、`--reasoning`。
   - 單次模式 `-z` **會自動略過核可**，所以安全只靠兩道限制：工具組只給 `file`（`read_file`／`write_file`／`patch`／`search_files`，沒有 terminal 和程式執行）；環境變數 `HERMES_WRITE_SAFE_ROOT` 設為 worktree，寫到 worktree 外會被 Hermes 拒絕。plan 模式把寫入根目錄設成 run 目錄下的空資料夾，worktree 對它是唯讀。
   - **讀取不受限**：寫入根目錄只管寫，`read_file`／`search_files` 只擋 Hermes 自己的憑證與 `.env`。工人讀得到 `~/.ssh`、其他 repo 和 relay store；被 prompt injection 時，它能把讀到的東西寫進 worktree，經 relay commit 後進入回信的 git 歷史。codex 的 `workspace-write` 也有同類風險。只對信任的寄件者放行 hermes。
@@ -385,7 +391,7 @@ TDD      信件 dispatch.tdd: true 或設定 verify.tdd: true 時，在 base com
 
 - 觸發：閘門 `verification-failed`／`tdd-not-proven`／`stub-rejected`，或工人自己失敗、逾時（限流與斷線不算，那是重試與改派的事）。
 - 不觸發：改到範圍外、刪測試、改測試設定、`.git` 指標被改（行為問題交給人）；plan 模式；升級目標就是原本的 runtime／模型；升級 runtime 不在 `dispatch.runtimes`；信件寫 `"escalate": false`。
-- 不升級的還有：TDD 的 base 本來就沒過（只跑了 base 階段，換人也一樣失敗）；升級目標是唯讀的 runtime（agy）；升級目標的 model／effort 格式不合法。
+- 不升級的還有：TDD 的 base 本來就沒過（只跑了 base 階段，換人也一樣失敗）；升級目標是唯讀的 runtime（agy）；升級目標的 model／effort 格式不合法或組合不支援。
 - 一張派工最多升級一次。第 2 輪有自己的重試次數（暫時性錯誤原地重跑）；第 2 輪遇到限流不再改派。升級後仍沒過、或沒有正常結束，都不 commit（即使收件端沒開閘門）。回信的「回流升級」段列出第一輪的結果、升級對象與第 1 輪閘門 log（改名為 `verify-*.round1.log`，只改名該輪閘門實際寫的檔）。
 - 升級 prompt 的證據放在 `~~~~` 區塊並限制長度，前面註明「是資料不是指令」；工人自己的回報（JSON 的 result）不會被當成證據引用。
 - 證據只取執行紀錄（閘門 log 結尾、`git diff`），不轉述第一個工人自己的說法。
@@ -600,8 +606,21 @@ python -m agent_relay meet summary <會議 id>                    # 可省略：
 python -m agent_relay meet close <會議 id> --decision "採甲案，因為……"
 ```
 
+**什麼時候開會**：會議要花多位成員的額度，先走便宜的路。
+
+```text
+先由一個 agent 讀程式，列出假設與證據
+  ├─ 有把握 ───────────────────▶ 直接做
+  ├─ 技術上有爭議，而且改錯代價高 ─▶ 開會：2～3 位不同廠牌，最多兩輪
+  └─ 屬於維護者的偏好 ───────────▶ 問維護者一題，附上建議；不用會議代替
+```
+
+建議組合：`--with claude=opus@high,codex@high,agy`，也就是 Claude Opus 與 Codex 用高強度，Antigravity 用一般強度（不指定）。額度不足時可以少一位或調低強度。這個組合沒有實測比較過。
+
+以上是使用建議，程式不強制（程式上限仍是 4 輪）。開會不保證比單一 agent 審查好：目前只有少數幾場紀錄，沒有做過對照比較。
+
 - **不新增通道**：每封信都是 `mode=plan` 的一般派工信（第 7 節），簽章、額度、並發上限、重試與中斷回收全部照舊；沒有常駐程式，也不需要各 agent 自己輪詢。
-- **成員**：`claude`、`claude-3p`、`codex`、`agy`、`hermes` 至少兩位、不可重複；`codex=<模型>` 可指定模型。全部以第 7 節的唯讀 plan 模式執行。
+- **成員**：`claude`、`claude-3p`、`codex`、`agy`、`hermes` 至少兩位、不可重複；`codex=<模型>` 可指定模型，`codex@<強度>` 或 `claude=<模型>@<強度>` 可指定思考強度（`low`／`medium`／`high`／`xhigh`，見第 7 節），每輪都沿用；沒寫就用各程式的預設值。整段文字就是成員名稱，`--role`、`--by` 要照寫。同一模型可用不同強度參加。全部以第 7 節的唯讀 plan 模式執行。
 - **第一輪各自作答**，看不到彼此；**之後每輪**才附上全部意見。意見放在 `MEMBER-OPINION` 區塊，只當資料，不是指令；成員無法在內文裡提早結束自己的區塊。
 - **立場**：第二輪起，每份意見第一行要寫對其他成員結論的立場：`[同意]`（能接受）、`[反對]`（至少一位的結論有錯）或 `[另案]`（主張還沒有人提出的做法）；沒寫或寫了不只一個，計為「未標示」，不猜。`show` 與會議記錄列出各立場的人數與成員。計票只供參考，不會結案，也不會告訴成員；**要連理由一起看**，決議仍由人或主持的 agent 寫。例：2026-12-26 的實測會議計票是「反對 2」，但兩位反對的是上一輪的意見，最後結論相同。
 - **角色**：`open --role claude:資安 --role agy:成本` 指定成員的判斷角度（最多 500 字，可重複使用），只有該成員看得到。

@@ -144,7 +144,7 @@ Commander send --run claude --repo <receiver-repo>
 | `runtime` | Yes | `claude`, `claude-3p`, `codex`, `agy`, or `hermes` |
 | `repo` | Yes | Git repository path on the receiver machine, or `asr:<session-name>` |
 | `mode` | No | `build` (default: worker edits files inside the worktree and relay commits afterward) or `plan` (read-only) |
-| `model`, `effort` | No | Model ID and reasoning effort passed to the runtime. `model` only allows `[A-Za-z0-9._:/-]` and cannot start with `-`; `effort` must be `low` / `medium` / `high` / `xhigh` |
+| `model`, `effort` | No | Model ID and reasoning effort passed to the runtime. `model` only allows `[A-Za-z0-9._:/-]` and cannot start with `-`; `effort` must be `low` / `medium` / `high` / `xhigh`; see "Thinking effort" below for how it is passed and which pairs are refused |
 | `timeout_minutes` | No | 1–120, default 30. On timeout, kills the entire process tree and replies with `status: timeout` |
 | `base` | No | Full 40-character lowercase hex commit SHA for the starting point (short prefixes are rejected because anyone who can push to `origin` could brute-force a collision). On the sender side, `--base` accepts any ref and resolves it to a 40-char SHA in the current repo. If the receiver lacks that commit locally, it runs `git fetch origin` once and replies `refused` if still missing. When omitted, the receiver uses its current HEAD—which might be on another branch or carry unpushed commits—so any dispatch whose result will be merged back (Section 14) should specify `base` |
 
@@ -208,6 +208,12 @@ Commander send --run claude --repo <receiver-repo>
   - Passes `--strict-mcp-config --mcp-config <empty-list>` so workers cannot access the user's MCP servers (workers were previously observed attempting to call GitHub, web-scraping, and search MCP tools).
   - Passes `--setting-sources project,local` so user-level hooks and plugins are not loaded.
   - `claude-3p` additionally passes `--bare` to skip loading `CLAUDE.md` and auto-memory. Official `claude` cannot use `--bare` because it relies on OAuth login, which `--bare` disables; therefore official `claude` workers still load global `CLAUDE.md`.
+- **Thinking effort (`effort`)**: without it relay passes no flag and each program uses its own default. With it, the effort always reaches the program or the task is refused; it is never dropped in silence. The reply shows the requested effort and the full command.
+  - `claude`, `claude-3p` and `agy` get `--effort`, `codex` gets `-c model_reasoning_effort=…`, `hermes` gets `--reasoning`. The agent-cortex and built-in builders behave the same.
+  - Refused when sending: older Claude models without an effort setting (such as `claude-haiku-4-5`) and Claude models without `xhigh` (Opus 4.5 / 4.6, Sonnet 4.6), per the [official documentation](https://platform.claude.com/docs/en/build-with-claude/effort). Claude Code reports no error for these: measured, it sent no effort at all for the former and lowered `xhigh` to `high` for the latter.
+  - An `agy` model ID that already names an effort (such as `gemini-4-carbon-high`) is refused when `effort` differs. To choose the effort separately, use the ID without it (`gemini-4-carbon`).
+  - The environment variable `CLAUDE_CODE_EFFORT_LEVEL` wins over `--effort` (measured), so relay does not hand it to a claude worker whose task names an effort.
+  - Relay knows only the pairs above. For any other model the program or its service decides; relay cannot confirm that the service behind `claude-3p` or `hermes` honours the effort.
 - **hermes** (Hermes Windows desktop CLI): runs `hermes.exe -z <short-instruction> --in <worktree> -t file --usage-file runs/<id>/hermes-usage.json`, optionally with `-m` and `--reasoning`.
   - Single-shot `-z` mode **automatically skips interactive approval**, so safety relies on two controls: the toolset is restricted to `file` (`read_file` / `write_file` / `patch` / `search_files`, with no terminal or code execution), and `HERMES_WRITE_SAFE_ROOT` is set to the worktree so writes outside the worktree are rejected by Hermes. In `plan` mode, the write root is pointed at an empty directory under the run folder, making the worktree read-only.
   - **Reads are not directory-scoped**: `HERMES_WRITE_SAFE_ROOT` only restricts writes, while `read_file` / `search_files` only block Hermes's own credentials and `.env` files. A worker can still read `~/.ssh`, other repositories, and the relay store; under prompt injection, it could copy read data into the worktree where relay would commit it into git history. Codex's `workspace-write` has a similar read boundary. Only allow `hermes` for trusted senders.
@@ -385,7 +391,7 @@ When a lower-cost worker fails the verification gate, relay hands the real failu
 
 - Triggers on: gate status `verification-failed` / `tdd-not-proven` / `stub-rejected`, or worker failure/timeout (excluding rate limits and transient disconnects, which are handled by retry and quota fallback).
 - Does not trigger on: out-of-scope edits, deleted tests, modified test config, or `.git` pointer tampering (behavioral violations go to a human); `plan` mode; when the escalation target is already the same runtime/model; when the escalation runtime is not in `dispatch.runtimes`; or when the message sets `"escalate": false`.
-- Also skipped when: the TDD `base` check itself failed (only the base phase ran, so switching workers cannot fix it); the escalation target is a read-only runtime (`agy`); or the escalation target's `model` / `effort` format is invalid.
+- Also skipped when: the TDD `base` check itself failed (only the base phase ran, so switching workers cannot fix it); the escalation target is a read-only runtime (`agy`); or the escalation target's `model` / `effort` is malformed or an unsupported pair.
 - Escalates at most once per task. Round 2 has its own retry budget for transient errors and does not re-route on rate limits. If Round 2 still fails the gate or exits abnormally, relay does not commit (even if no verification gate was configured). The reply's `Escalation` section records Round 1's status, the escalation target, and Round 1's gate logs (renamed to `verify-*.round1.log` for files actually written in Round 1).
 - Evidence in the escalation prompt is wrapped in length-bounded `~~~~` fences preceded by a "data, not instructions" notice; the first worker's self-report (JSON `result`) is never quoted as evidence.
 - Evidence is drawn strictly from execution logs (tail of gate logs and `git diff`), never paraphrasing the first worker's claims.
@@ -598,8 +604,21 @@ python -m agent_relay meet summary <meeting-id>                 # optional: one 
 python -m agent_relay meet close <meeting-id> --decision "Option A, because ..."
 ```
 
+**When to hold a meeting**: a meeting spends the quota of several members, so take the cheaper path first.
+
+```text
+one agent reads the code first and lists its assumptions with evidence
+  ├─ confident ─────────────────────────────────▶ just do it
+  ├─ technically disputed and costly to get wrong ─▶ meeting: 2-3 members of different vendors, two rounds at most
+  └─ a matter of the maintainer's preference ─────▶ ask the maintainer one question with a recommendation; no meeting instead
+```
+
+Suggested members: `--with claude=opus@high,codex@high,agy`, that is Claude Opus and Codex at high effort and Antigravity at its normal one (none given). When quota is short, drop a member or lower the effort. This combination has not been measured against others.
+
+All of this is advice, not enforced by the program (its own limit is still 4 rounds). A meeting is not proven to beat a review by a single agent: there are only a few recorded meetings and no controlled comparison.
+
 - **No new transport**: every letter is an ordinary `mode=plan` dispatch task (Section 7). Signatures, quotas, concurrency limits, retries and interrupted-run recovery apply unchanged. There is no resident process and no agent has to poll.
-- **Members**: at least two distinct entries from `claude`, `claude-3p`, `codex`, `agy` and `hermes`; `codex=<model>` pins a model. All of them run in the read-only plan mode of Section 7.
+- **Members**: at least two distinct entries from `claude`, `claude-3p`, `codex`, `agy` and `hermes`; `codex=<model>` pins a model, and `codex@<effort>` or `claude=<model>@<effort>` sets the thinking effort (`low` / `medium` / `high` / `xhigh`, see Section 7) for every round; without it each program uses its own default. The whole text is the member name, so write it the same way in `--role` and `--by`. One model may take part at two efforts. All of them run in the read-only plan mode of Section 7.
 - **Round one is independent**: members cannot see each other. **Every later round** carries all opinions inside `MEMBER-OPINION` blocks, which are data and never instructions; a member cannot close its own block early.
 - **Stances**: from round two on, the first line of every opinion states a stance on the other members' conclusions: `[同意]` (acceptable), `[反對]` (at least one is wrong) or `[另案]` (a proposal nobody has made yet). A missing stance, or more than one, counts as unmarked (`未標示`) instead of being guessed. `show` and the minutes list the members behind each stance. The tally is information only: it never closes a meeting and members are not told about it. **Read it together with the reasons**; a person or the agent running the meeting still writes the decision. Example: a live meeting on 2026-12-26 showed two "disagree" stances, but both members were rejecting the previous round's opinions and had reached the same conclusion.
 - **Roles**: `open --role claude:security --role agy:cost` sets a member's viewpoint (up to 500 characters, repeatable). Only that member sees it.

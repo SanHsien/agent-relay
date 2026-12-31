@@ -155,6 +155,66 @@ class ArgvTests(DispatchBase):
         self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
 
 
+class EffortTests(DispatchBase):
+    """An effort the sender asked for reaches the program, or the task is refused: never dropped in silence."""
+
+    CFG = {"dispatch": {"claude_3p": {"model": "gpt-x"}}}
+
+    def build(self, launcher, **spec):
+        with mock.patch.object(dispatch, "_cortex_launcher", return_value=launcher):
+            return dispatch.build_argv({"repo": "x", "mode": "plan", **spec}, "P", "s", self.dir / "L", self.dir, self.CFG)[0]
+
+    def fake_cortex(self):
+        launcher = mock.Mock()
+        launcher.build_claude_argv.side_effect = lambda prompt, **kw: ["claude", "-p", prompt]
+        launcher.build_agy_argv.side_effect = lambda prompt, **kw: ["agy", "--print", prompt]
+        # like the real one: the effort is passed on only together with a model
+        launcher.build_codex_argv.side_effect = lambda prompt, model=None, effort=None, **kw: (
+            ["codex", "exec", prompt] + (["-c", f'model_reasoning_effort="{effort}"'] if model else []))
+        return launcher
+
+    def test_every_runtime_and_builder_passes_the_effort_once(self):
+        codex = ["-c", 'model_reasoning_effort="low"']
+        cases = {"claude": ["--effort", "low"], "claude-3p": ["--effort", "low"], "agy": ["--effort", "low"],
+                 "codex": codex, "hermes": ["--reasoning", "low"]}
+        self.assertEqual(set(cases), set(dispatch.RUNTIMES))
+        for name, launcher in (("built-in", None), ("agent-cortex", self.fake_cortex())):
+            for runtime, flag in cases.items():
+                for model in ({}, {"model": "gpt-y"}):
+                    with self.subTest(builder=name, runtime=runtime, **model):
+                        argv = self.build(launcher, runtime=runtime, effort="low", **model)
+                        at = argv.index(flag[1])
+                        self.assertEqual((argv.count(flag[1]), argv[at - 1]), (1, flag[0]))
+                        plain = " ".join(self.build(launcher, runtime=runtime))
+                        self.assertNotIn("--effort", plain)
+                        self.assertNotIn("--reasoning", plain)
+
+    def test_pairs_a_program_would_ignore_or_reject_are_refused(self):
+        refused = [("claude", "claude-haiku-4-5", "low"), ("claude", "claude-haiku-4-5-20251001", "high"),
+                   ("claude", "claude-opus-4-1-20250805", "low"), ("claude", "claude-sonnet-4-6", "xhigh"),
+                   ("claude", "claude-opus-4-6", "xhigh"), ("agy", "gemini-4-carbon-high", "low"),
+                   ("agy", "gemini-4-neon-xhigh", "high")]
+        accepted = [("claude", "claude-sonnet-4-6", "high"), ("claude", "claude-opus-4-7", "xhigh"),
+                    ("claude", "claude-opus-4-5-20251101", "low"), ("claude", "haiku", "high"),
+                    ("claude", "claude-haiku-5-5", "xhigh"), ("agy", "gemini-4-carbon-high", "high"),
+                    ("agy", "gemini-4-carbon", "low"), ("codex", "gpt-6-high", "low")]
+        for runtime, model, effort in refused + accepted:
+            spec = {"runtime": runtime, "repo": "x", "model": model, "effort": effort}
+            with self.subTest(**spec):
+                if (runtime, model, effort) in refused:
+                    with self.assertRaisesRegex(envelope.EnvelopeError, "effort"):
+                        dispatch.validate_spec(spec)
+                else:
+                    dispatch.validate_spec(spec)
+                dispatch.validate_spec({k: v for k, v in spec.items() if k != "effort"})
+
+    def test_the_owners_effort_variable_cannot_override_the_request(self):
+        spec = {"runtime": "claude", "repo": "x"}
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", dispatch.worker_env(spec, self.dir, self.dir, "h"))
+        extra = dispatch.worker_env({**spec, "effort": "low"}, self.dir, self.dir, "h")
+        self.assertIsNone(extra["CLAUDE_CODE_EFFORT_LEVEL"])
+
+
 class HermesTests(DispatchBase):
     def test_argv_keeps_prompt_off_the_command_line(self):
         wt = dispatch.make_worktree(self.repo, "h1")[0]

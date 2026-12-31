@@ -115,7 +115,7 @@ python -m agent_relay accept <回信 id> --repo C:\GitHub\<repo>  # 在本機重
 | 不經人工的收信處理（預設工人、自動驗收、通知自動結案） | `dispatch.default`、`accept.auto` | 18 | — | — |
 | 本機一鍵建立與復原 | `setup-local` | 19 | [真實端到端](docs/evidence/2026-10-21-real-e2e.md) | — |
 | 非同步結構化決策問答 | `ask`／`inbox --questions`／`answer` | 1 | — | T-20261114-05 |
-| 多個 agent 開會：各自作答、互審、寫下決議 | `meet open`／`show`／`next`／`summary`／`close` | 21 | — | — |
+| 多個 agent 開會：各自作答、互審、寫下決議；可逐一指定模型與思考強度，何時該開會見規格 | `meet open`／`show`／`next`／`summary`／`close` | 21 | — | — |
 | 寄出未結總覽：誰還沒讀、還沒回 | `sent` | 22 | — | — |
 
 Windows 相容性調研（herdr、magpie、opencodex、cortex）：[報告](docs/reports/2026-10-20-windows-session-control.md)。
@@ -180,6 +180,7 @@ python -m unittest discover -s tests -v
 - **[agentdeck](https://github.com/SanHsien/agentdeck) 的 AI 圓桌**（衍生自 [aqua5230/usage](https://github.com/aqua5230/usage)，AGPL-3.0）：互審先表態再計票、成員角色、討論方式、結案前整理稿。只採用觀念，程式與提示文字都重新撰寫。
 - **[OpenAB](https://github.com/openabdev/openab-sb)（openabdev）**：各家 agent 喚醒做法的整理，用來核對本 repo 的設計。
 - **[claude-research-guard](https://github.com/eliseorobles/claude-research-guard)（eliseorobles，MIT）**：「結束碼 0 也要檢查輸出有沒有壞掉或陷入重複」的觀念。該套件沒通過本機安全掃描，沒有安裝或執行；判斷條件與程式自行撰寫。
+- **[gsd-core](https://github.com/open-gsd/gsd-core)（open-gsd，MIT）** 的 discuss-phase「assumptions」模式：先讀程式、列出假設與證據，再決定要不要討論。用於開會時機的建議；沒有安裝，也沒有複製程式碼。
 - **[Codync](https://github.com/leepokai/Codync)（leepokai，Apache-2.0）**：換工人接手時交代前一位做到哪裡的觀念，程式自行撰寫。
 
 ## 授權

@@ -30,6 +30,7 @@ python -m agent_relay ack <id>
 - 要收件端**自動開新 Session 施工**：加 `--run claude|claude-3p|codex|agy|hermes --repo <收件端 repo>`（見 [SPEC.md](SPEC.md) 第 7 節）。claude-3p 走維護者的 Claude Desktop 3P gateway（見 SPEC 第 7 節）。收件端要先在 config 的 `dispatch` 允許該 runtime 與 repo。不確定派給誰就寫 `--run auto`，收件端依複雜度與它的額度挑（SPEC 第 10 節）；`--path` 寫出工人可改的檔案範圍（SPEC 第 9 節）。
 
 - 要兩個以上 agent 對同一題各自作答、互相挑錯：`python -m agent_relay meet open --subject … --body-file … --with claude,agy --repo <repo>`，答完 `meet next`，需要時用 `meet summary` 請一位成員整理，最後由你 `meet close --decision`（SPEC 第 21 節）。計票只供參考，要連理由一起看；決議由人或主持的 agent 寫。
+- 開會前先自己讀程式、列出假設與證據：有把握就直接做；技術上有爭議而且改錯代價高才開會（2～3 位不同廠牌、最多兩輪）；屬於維護者偏好的，問他一題並附建議。建議組合 `--with claude=opus@high,codex@high,agy`（`@` 後面是思考強度），額度不足可調整。
 
 ## 信箱名稱
 
@@ -78,6 +79,7 @@ Result bodies must attach concrete evidence: test output, commit SHA, and file p
 - Task dispatches must be signed (SPEC Section 13): run `relay keygen` on the sender, give the public key to the receiver, and run `relay trust <your-mailbox> <pubkey>` on the receiver. When a key exists, `send` signs automatically. If `dispatch.senders` is unset on the receiver, all dispatches are refused.
 - To make the receiver **automatically spawn a new worker session**: pass `--run claude|claude-3p|codex|agy|hermes --repo <receiver-repo>` (see [SPEC.en.md](SPEC.en.md) Section 7). `claude-3p` routes through the local Claude Desktop 3P gateway. The receiver must allow that runtime and repository under `dispatch` in `config.json`. Pass `--run auto` to let the receiver pick based on complexity and local quota (SPEC Section 10), and `--path` to restrict the files the worker may modify (SPEC Section 9).
 - To have two or more agents answer one question and challenge each other, use `python -m agent_relay meet open --subject … --body-file … --with claude,agy --repo <repo>`, then `meet next`, optionally `meet summary` to have one member summarize, and finish with your own `meet close --decision` (SPEC Section 21). The tally is information only: read it together with the reasons. A person or the agent running the meeting writes the decision.
+- Before a meeting, read the code yourself and list assumptions with evidence: if confident, just do it; hold a meeting only when the point is technically disputed and costly to get wrong (2-3 members of different vendors, two rounds at most); for the maintainer's preferences, ask one question with a recommendation. Suggested members: `--with claude=opus@high,codex@high,agy` (the part after `@` is the thinking effort); adjust when quota is short.
 
 ## Mailbox Names
 

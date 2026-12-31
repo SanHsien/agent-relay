@@ -46,6 +46,12 @@ from . import procs
 RUNTIMES = ("claude", "claude-3p", "codex", "agy", "hermes")
 MODES = ("build", "plan")
 EFFORTS = ("low", "medium", "high", "xhigh")
+# Claude Code drops or lowers an effort the model does not take without a word (measured 2026-12-31:
+# haiku-4-5 sends none, sonnet-4-6 turns xhigh into high), so relay refuses these pairs itself.
+# Source: https://platform.claude.com/docs/en/build-with-claude/effort
+CLAUDE_NO_EFFORT_RE = re.compile(r"claude-(?:3|haiku-4|sonnet-4-5|(?:opus|sonnet)-4(?:-[01])?(?:-\d{8})?$)")
+CLAUDE_NO_XHIGH_RE = re.compile(r"claude-(?:opus-4-[56]|sonnet-4-6)(?!\d)")
+AGY_MODEL_EFFORT_RE = re.compile(r"-(low|medium|high|xhigh)$")  # agy model ids may already name one
 BASE_RE = re.compile(r"[0-9a-f]{40}")  # full sha only: a short prefix can be brute-forced by anyone who can push to origin
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}")
 DEFAULT_TIMEOUT_MIN = 30
@@ -185,6 +191,22 @@ def classify_failure(log_file: Path) -> str | None:
 # ---------------------------------------------------------------- contract
 
 
+def effort_problem(runtime: str, model: str | None, effort: str | None) -> str | None:
+    """Why this runtime and model cannot honour the effort, as far as relay can know before the run."""
+    if not effort or not model:
+        return None
+    if runtime == "claude":
+        if CLAUDE_NO_EFFORT_RE.match(model):
+            return f"{model} takes no effort setting; leave the effort out or pick a newer model"
+        if effort == "xhigh" and CLAUDE_NO_XHIGH_RE.match(model):
+            return f"{model} has no xhigh effort; use high"
+    if runtime == "agy":
+        named = AGY_MODEL_EFFORT_RE.search(model)
+        if named and named.group(1) != effort:
+            return f"{model} already means effort {named.group(1)}, which conflicts with {effort}"
+    return None
+
+
 def validate_spec(spec: object) -> dict:
     """Check the envelope's "dispatch" object (SPEC section 7)."""
     if not isinstance(spec, dict):
@@ -207,6 +229,9 @@ def validate_spec(spec: object) -> dict:
         raise envelope.EnvelopeError("dispatch.model must look like a model id")
     if "effort" in spec and spec["effort"] not in EFFORTS:
         raise envelope.EnvelopeError(f"dispatch.effort must be one of {EFFORTS}")
+    problem = effort_problem(spec["runtime"], spec.get("model"), spec.get("effort"))
+    if problem:
+        raise envelope.EnvelopeError(f"dispatch.effort: {problem}")
     if "base" in spec and not (isinstance(spec["base"], str) and BASE_RE.fullmatch(spec["base"])):
         raise envelope.EnvelopeError("dispatch.base must be a full 40-hex commit sha")
     for flag in ("tdd", "escalate"):
@@ -389,6 +414,10 @@ CODEX_SANDBOX_PINS = ["-c", "sandbox_workspace_write.writable_roots=[]",
                       "-c", "sandbox_workspace_write.network_access=false"]  # unit tests need no network
 
 
+def _codex_effort(effort: str) -> list[str]:
+    return ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
+
+
 def build_argv(spec: dict, prompt: str, slice_id: str, log_dir: Path, worktree: Path,
                cfg: dict) -> tuple[list[str], str, str | None]:
     """Return (argv, source, stdin_text).
@@ -399,6 +428,7 @@ def build_argv(spec: dict, prompt: str, slice_id: str, log_dir: Path, worktree: 
     """
     runtime, plan = spec["runtime"], spec.get("mode", "build") == "plan"
     model = spec.get("model")
+    effort = ["--effort", spec["effort"]] if spec.get("effort") else []  # the same flag in claude and agy
     is_3p = runtime == "claude-3p"
     if is_3p:
         # The same Claude Code CLI, only pointed at the 3P gateway (worker_env); needs a gateway model id.
@@ -427,12 +457,14 @@ def build_argv(spec: dict, prompt: str, slice_id: str, log_dir: Path, worktree: 
                 argv += ["--allowedTools", *tools]
             if plan:
                 argv = _plan_tools(argv)
-            return _prompt_to_stdin(argv, prompt) + claude_isolation(log_dir, is_3p), "agent-cortex", prompt
+            return _prompt_to_stdin(argv, prompt) + claude_isolation(log_dir, is_3p) + effort, "agent-cortex", prompt
         if runtime == "codex":
             argv = launcher.build_codex_argv(worktree=str(worktree), read_only=plan,
                                              effort=spec.get("effort"), **common)
+            if effort and not model:  # cortex passes the effort on only together with a model
+                argv += _codex_effort(spec["effort"])
             return _prompt_to_stdin(argv, prompt) + CODEX_SANDBOX_PINS, "agent-cortex", prompt
-        return launcher.build_agy_argv(**common), "agent-cortex", None
+        return launcher.build_agy_argv(**common) + effort, "agent-cortex", None
     if runtime == "claude":
         argv = ["claude", "-p", "--output-format", "json",
                 "--permission-mode", "plan" if plan else "acceptEdits", "--add-dir", str(worktree)]
@@ -440,17 +472,17 @@ def build_argv(spec: dict, prompt: str, slice_id: str, log_dir: Path, worktree: 
             argv += ["--allowedTools", *tools]
         if plan:
             argv = _plan_tools(argv)
-        argv += claude_isolation(log_dir, is_3p)
+        argv += claude_isolation(log_dir, is_3p) + effort
         stdin = prompt
     elif runtime == "codex":
         argv = ["codex", "exec", "--json", "--sandbox", "read-only" if plan else "workspace-write",
                 "-C", str(worktree)]
         if spec.get("effort"):
-            argv += ["-c", f"model_reasoning_effort={json.dumps(spec['effort'])}"]
+            argv += _codex_effort(spec["effort"])
         argv += CODEX_SANDBOX_PINS
         stdin = prompt
     else:
-        argv, stdin = ["agy", "--print", prompt, "--mode", "plan", "--sandbox"], None
+        argv, stdin = ["agy", "--print", prompt, "--mode", "plan", "--sandbox", *effort], None
     if model:
         argv += ["--model", model]
     return argv, "built-in", stdin
@@ -574,6 +606,8 @@ def gateway_settings(cfg: dict) -> tuple[str, str]:
 def worker_env(spec: dict, worktree: Path, run_dir: Path, holder: str, cfg: dict | None = None) -> dict:
     """Extra environment for the worker process (a None value removes the variable)."""
     extra = {"AGENT_RELAY_HOLDER": holder}
+    if spec["runtime"] in ("claude", "claude-3p") and spec.get("effort"):
+        extra["CLAUDE_CODE_EFFORT_LEVEL"] = None  # the owner's own setting would win over --effort
     if spec["runtime"] == "claude-3p":
         base, key = gateway_settings(cfg or {})
         extra.update(ANTHROPIC_BASE_URL=base, ANTHROPIC_API_KEY=key, ANTHROPIC_AUTH_TOKEN=None)
@@ -830,7 +864,8 @@ def escalation_target(policy: dict, spec: dict, status: str, gate, outside: list
     if target["runtime"] not in advisor.BUILD_OK:
         return None  # an escalation has to change files; agy runs read-only here
     if ("model" in target and not MODEL_RE.fullmatch(str(target["model"]))) or \
-            ("effort" in target and target["effort"] not in EFFORTS):
+            ("effort" in target and target["effort"] not in EFFORTS) or \
+            effort_problem(target["runtime"], target.get("model"), target.get("effort")):
         return None
     failed_gate = gate is not None and gate.status in ESCALATE_ON
     if failed_gate and gate.logs and all(r.get("phase") == "base" for r in gate.logs):
@@ -1453,6 +1488,7 @@ def dispatch(env_id: str, agent: str, cfg: dict, sync: bool = True, force: bool 
             report["warnings"] = warnings
         body = (
             f"status: {status}（exit {code}）\nruntime: {spec['runtime']}（指令由 {source} 組）\n"
+            + (f"思考強度: {spec['effort']}\n" if spec.get("effort") else "") +
             f"指令: {' '.join(shown)}\n"
             f"worktree: {worktree}\nbranch: {branch}\nrelay commit: {commit}\n耗時: {report['seconds']} 秒\n"
             f"log（收件端機器）: {run_dir / 'output.log'}\n\n"

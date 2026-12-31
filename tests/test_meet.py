@@ -71,6 +71,31 @@ class MeetTests(unittest.TestCase):
             self.assertIn("member", err)
         self.assertEqual(self.tasks(), {})
 
+    def test_members_can_set_their_own_effort(self) -> None:
+        sent = self.open("claude=a:b/c@high,claude=a:b/c@low,codex@xhigh,agy")
+        specs = {name: self.tasks()[mail]["dispatch"] for name, mail in sent["letters"].items()}
+        self.assertEqual({name: (s.get("model"), s.get("effort")) for name, s in specs.items()},
+                         {"claude=a:b/c@high": ("a:b/c", "high"), "claude=a:b/c@low": ("a:b/c", "low"),
+                          "codex@xhigh": (None, "xhigh"), "agy": (None, None)})
+        for mail in sent["letters"].values():
+            self.answer(mail, "答")
+        code, out, err = self.run_cli("next", sent["id"])  # the effort holds in later rounds too
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.tasks()[json.loads(out)["letters"]["codex@xhigh"]]["dispatch"]["effort"], "xhigh")
+
+    def test_an_effort_that_cannot_work_is_refused_before_any_mail(self) -> None:
+        for members in ("claude@turbo,codex", "claude@,codex", "claude@low@high,codex", "claude@high=opus,codex",
+                        "claude=claude-haiku-4-5@low,codex", "agy=gemini-4-carbon-high@low,codex"):
+            code, _, err = self.run_cli("open", "--subject", "s", "--body", "b", "--with", members, "--repo", "r")
+            self.assertEqual(code, 2, members)
+            self.assertIn("effort", err)
+        self.assertEqual(self.tasks(), {})
+
+    def test_a_role_goes_to_a_member_with_an_effort(self) -> None:
+        members = meet.parse_members("claude=a:b,claude=a:b@high")
+        meet.assign_roles(members, ["claude=a:b@high:資安"])
+        self.assertEqual([m.get("role") for m in members], [None, "資安"])
+
     def test_next_waits_then_shares_every_answer(self) -> None:
         sent = self.open()
         self.answer(sent["letters"]["claude"], "選甲\n\n## 理由\n快")
